@@ -371,9 +371,9 @@ def build_fig_method_overview() -> str:
     c.emit(r"\node[font=\ttfamily\bfseries\scriptsize, text=inkDark] at (4.45, 5.44) {,};")
     c.emit(r"\node[font=\hand\tiny, text=greenStroke, align=center] at (4.45, 4.83) {Anchor $x_L$\\[0.5pt](unfed)};")
 
-    # ---- Path 1: Small Draft LM (y: 2.38 .. 4.42) ----
+    # ---- Path 1: Small Draft LM (y: 2.50 .. 4.45) ----
     c.emit(
-        r"\node[anchor=west, font=\hand\bfseries\scriptsize, text=greenStroke] at (0.14, 4.30) "
+        r"\node[anchor=west, font=\hand\bfseries\scriptsize, text=greenStroke] at (0.14, 4.38) "
         r"{Path 1: Small Draft LM $q_\theta$ (0.5B–1.7B)};"
     )
     draft_steps = [
@@ -383,52 +383,52 @@ def build_fig_method_overview() -> str:
         (4.24, "="),
     ]
     # Short clean x_L input stub entering q_1 from the left (zero crossing!)
-    c.emit(r"\node[font=\hand\tiny, text=greenStroke] at (0.04, 3.64) {$x_L$};")
-    c.sketchy_arrow(0.22, 3.64, 0.52, 3.64, color="greenStroke", lw=0.78, head_len=0.11)
+    c.emit(r"\node[font=\hand\tiny, text=greenStroke] at (0.04, 3.73) {$x_L$};")
+    c.sketchy_arrow(0.22, 3.73, 0.52, 3.73, color="greenStroke", lw=0.78, head_len=0.11)
 
     for idx, (sx, dtok) in enumerate(draft_steps):
         # Mini neural network trapezoid
         trap = [
-            (sx, 3.36),
-            (sx + 0.96, 3.36),
-            (sx + 0.78, 3.90),
-            (sx + 0.18, 3.90),
+            (sx, 3.46),
+            (sx + 0.96, 3.46),
+            (sx + 0.78, 3.98),
+            (sx + 0.18, 3.98),
         ]
         c.sketchy_polygon(
             trap, stroke="greenStroke", fill="greenWash",
             hachure_color="greenHach", hachure_spacing=0.13, hachure_opacity=0.36, lw=0.80,
         )
-        c.emit(f"\\node[font=\\hand\\tiny, text=inkDark] at ({sx + 0.48:.3f}, 3.63) {{$q_{idx+1}$}};")
+        c.emit(f"\\node[font=\\hand\\tiny, text=inkDark] at ({sx + 0.48:.3f}, 3.72) {{$q_{idx+1}$}};")
         # Emitted candidate token chip below
         c.sketchy_box(
-            sx + 0.08, 2.66, 0.80, 0.44,
+            sx + 0.08, 2.78, 0.80, 0.42,
             stroke="amberStroke", fill="amberWash", lw=0.78,
         )
         c.emit(
-            f"\\node[font=\\ttfamily\\bfseries\\scriptsize, text=inkDark] at ({sx + 0.48:.3f}, 2.88) {{{dtok}}};"
+            f"\\node[font=\\ttfamily\\bfseries\\scriptsize, text=inkDark] at ({sx + 0.48:.3f}, 2.99) {{{dtok}}};"
         )
-        c.sketchy_arrow(sx + 0.48, 3.34, sx + 0.48, 3.13, color="inkDark", lw=0.72, head_len=0.11)
+        c.sketchy_arrow(sx + 0.48, 3.44, sx + 0.48, 3.23, color="inkDark", lw=0.72, head_len=0.11)
         if idx < 3:
             nx_x = draft_steps[idx + 1][0]
             # Autoregressive rollout arrow from token k to trapezoid k+1
             c.sketchy_arrow(
-                sx + 0.90, 2.88, nx_x + 0.04, 3.55, bend=-0.12,
+                sx + 0.90, 2.99, nx_x + 0.04, 3.64, bend=-0.12,
                 color="amberStroke", lw=0.75, head_len=0.12,
             )
 
     c.emit(
-        r"\node[font=\hand\tiny, text=inkMuted] at (2.78, 2.38) "
+        r"\node[font=\hand\tiny, text=inkMuted] at (2.78, 2.50) "
         r"{$K$ async $(1,1)$ CUDA Graphs $\rightarrow$ tokens $\hat{x}_{L+1:L+K}$ \& $q_1\dots q_K$};"
     )
 
-    # Hand-drawn divider with "OR" circle badge
-    c.sketchy_line(0.25, 2.08, 5.35, 2.08, color="grayHach", lw=0.65, dashed=True)
-    c.sketchy_box(2.48, 1.91, 0.64, 0.34, stroke="inkMuted", fill="white", lw=0.70)
-    c.emit(r"\node[font=\hand\bfseries\tiny, text=inkMuted] at (2.80, 2.08) {OR};")
+    # Hand-drawn divider with "OR" badge (well separated from both Path 1 and Path 2)
+    c.sketchy_line(0.25, 2.20, 5.35, 2.20, color="grayHach", lw=0.65, dashed=True)
+    c.sketchy_box(2.48, 2.04, 0.64, 0.32, stroke="inkMuted", fill="white", lw=0.70)
+    c.emit(r"\node[font=\hand\bfseries\tiny, text=inkMuted] at (2.80, 2.20) {OR};")
 
-    # ---- Path 2: Prompt Lookup 0B (y: 0.38 .. 1.85) ----
+    # ---- Path 2: Prompt Lookup 0B (y: 0.14 .. 1.82) ----
     c.emit(
-        r"\node[anchor=west, font=\hand\bfseries\scriptsize, text=amberStroke] at (0.14, 1.78) "
+        r"\node[anchor=west, font=\hand\bfseries\scriptsize, text=amberStroke] at (0.14, 1.76) "
         r"{Path 2: $N$-gram Prompt Lookup ($0\text{B},\; c \approx 0$)};"
     )
     tape_cells = [
@@ -441,22 +441,23 @@ def build_fig_method_overview() -> str:
         (4.28, 0.56, ")", "greenWash", "greenStroke"),
     ]
     for cx, cw, ctok, cfill, cstr in tape_cells:
-        c.sketchy_box(cx, 0.90, cw, 0.42, stroke=cstr, fill=cfill, lw=0.75)
-        c.emit(f"\\node[font=\\ttfamily\\bfseries\\tiny, text=inkDark] at ({cx + cw/2:.3f}, 1.11) {{{ctok}}};")
+        c.sketchy_box(cx, 0.76, cw, 0.40, stroke=cstr, fill=cfill, lw=0.75)
+        c.emit(f"\\node[font=\\ttfamily\\bfseries\\tiny, text=inkDark] at ({cx + cw/2:.3f}, 0.96) {{{ctok}}};")
 
-    # Match bracket & copy arc (clean clearance above cells)
-    c.hand_brace_down(0.78, 2.12, 0.86, depth=0.11, color="amberStroke")
-    c.emit(r"\node[font=\hand\tiny, text=amberStroke] at (1.45, 0.58) {match suffix};")
-    c.sketchy_arrow(1.62, 1.36, 3.48, 1.37, bend=-0.28, color="greenStroke", lw=0.82, head_len=0.13)
-    c.emit(r"\node[font=\hand\tiny, text=greenStroke] at (3.55, 0.58) {copy next $K$!};")
+    # Symmetric bottom braces & upward-arching copy arrow above the cells (zero overlap!)
+    c.hand_brace_down(0.78, 2.12, 0.72, depth=0.11, color="amberStroke")
+    c.emit(r"\node[font=\hand\tiny, text=amberStroke] at (1.45, 0.45) {match suffix};")
+    c.hand_brace_down(2.26, 4.84, 0.72, depth=0.11, color="greenStroke")
+    c.emit(r"\node[font=\hand\tiny, text=greenStroke] at (3.55, 0.45) {copy next $K$!};")
+    c.sketchy_arrow(1.45, 1.21, 3.55, 1.21, bend=0.25, color="greenStroke", lw=0.85, head_len=0.13)
     c.emit(
-        r"\node[anchor=west, font=\hand\tiny, text=inkMuted] at (0.16, 0.28) "
+        r"\node[anchor=west, font=\hand\tiny, text=inkMuted] at (0.16, 0.14) "
         r"{Dirac point-mass $q_i(v)=\mathbb{I}[v=d_i]$ (lossless at $T\ge 0$)};"
     )
 
     # Flowing arrows from Zone A into Zone B parallel input row
-    c.sketchy_arrow(5.12, 2.88, 6.24, 1.24, bend=0.22, color="inkDark", lw=0.90, head_len=0.15)
-    c.sketchy_arrow(4.92, 1.18, 6.24, 1.06, bend=-0.10, color="amberStroke", lw=0.85, head_len=0.14, dashed=True)
+    c.sketchy_arrow(5.12, 2.99, 6.24, 1.24, bend=0.22, color="inkDark", lw=0.90, head_len=0.15)
+    c.sketchy_arrow(4.92, 0.96, 6.24, 1.04, bend=-0.08, color="amberStroke", lw=0.85, head_len=0.14, dashed=True)
 
     # ==================== ZONE B: 1 PARALLEL TARGET PASS (x: 6.15 .. 12.10) ====================
     c.highlighter_swipe(6.22, 6.10, 5.45, h=0.26, color="hlBlue", opacity=0.45)
@@ -561,7 +562,7 @@ def build_fig_method_overview() -> str:
             )
 
     # Curved hand-drawn arrow from Rejected step i*=4 arching cleanly OVER Bonus badge into Zone C
-    c.sketchy_arrow(10.76, 5.62, 12.68, 5.52, bend=0.36, color="redStroke", lw=0.98, head_len=0.16)
+    c.sketchy_arrow(10.88, 5.62, 12.68, 5.52, bend=0.36, color="redStroke", lw=0.98, head_len=0.16)
 
     # ==================== ZONE C: RESIDUAL HISTOGRAM & COMMIT (x: 12.45 .. 18.10) ====================
     c.highlighter_swipe(12.50, 6.10, 5.35, h=0.26, color="hlRed", opacity=0.45)
@@ -661,20 +662,20 @@ def build_fig_method_overview() -> str:
     )
     c.emit(
         r"\node[anchor=west, font=\hand\tiny, text=inkDark] at (12.70, 0.88) "
-        r"{$O(1)$ Rewind: \texttt{cache\_len $\leftarrow L_{\text{new}}-1$} (\texttt{)} becomes next $x_L$)};"
+        r"{$O(1)$ Rewind: \texttt{cache\_len $\leftarrow L_{\text{new}}-1$} (resampled \texttt{)} is next $x_L$)};"
     )
 
     # Clean outer-margin hand-drawn feedback loop below y=0 (zero crossings over any elements!)
     c.emit(
         r"\draw[draw=greenStroke, line width=0.85pt, dash pattern=on 4pt off 2.4pt, line cap=round] "
-        r"(15.25, 0.60) -- (15.25, -0.06) .. controls (15.25, -0.22) and (14.80, -0.22) .. (14.20, -0.22) "
-        r"-- (0.35, -0.22) .. controls (-0.18, -0.22) and (-0.22, 0.15) .. (-0.22, 2.60) "
+        r"(15.25, 0.60) -- (15.25, -0.14) .. controls (15.25, -0.32) and (14.80, -0.32) .. (14.20, -0.32) "
+        r"-- (0.35, -0.32) .. controls (-0.18, -0.32) and (-0.22, 0.08) .. (-0.22, 2.60) "
         r"-- (-0.22, 5.15) .. controls (-0.22, 5.44) and (-0.08, 5.44) .. (0.11, 5.44);"
     )
     c.sketchy_line(0.11, 5.44, -0.03, 5.52, color="greenStroke", lw=0.85, rough=0.006)
     c.sketchy_line(0.11, 5.44, -0.03, 5.36, color="greenStroke", lw=0.85, rough=0.006)
     c.emit(
-        r"\node[fill=white, inner xsep=4pt, inner ysep=1pt, font=\hand\tiny, text=greenStroke] at (7.80, -0.22) "
+        r"\node[fill=white, inner xsep=4pt, inner ysep=1pt, font=\hand\tiny, text=greenStroke] at (7.80, -0.32) "
         r"{Next round loop: append committed tokens $[1..n+1]$ \& rewind KV cursor in $O(1)$};"
     )
 
