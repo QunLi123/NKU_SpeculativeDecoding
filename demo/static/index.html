@@ -1,0 +1,445 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NKU Speculative Decoding — Lossless LLM Acceleration Demo</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --card: #ffffff;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --muted: #475569;
+      --accent: #0f766e;
+      --acc-bg: #d1fae5;
+      --acc-fg: #065f46;
+      --bonus-bg: #dbeafe;
+      --bonus-fg: #1e40af;
+      --corr-bg: #fee2e2;
+      --corr-fg: #991b1b;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.5;
+    }
+    header {
+      background: #0f172a;
+      color: #f8fafc;
+      padding: 18px 28px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    header h1 { margin: 0; font-size: 1.2rem; font-weight: 650; }
+    header .sub { font-size: 0.84rem; color: #94a3b8; margin-top: 2px; }
+    .hw-pill {
+      background: #1e293b;
+      border: 1px solid #334155;
+      border-radius: 999px;
+      padding: 6px 14px;
+      font-size: 0.82rem;
+      color: #38bdf8;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    }
+    main { max-width: 1320px; margin: 20px auto; padding: 0 20px 36px; }
+    .controls {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px;
+      margin-bottom: 18px;
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+    }
+    .row { display: flex; gap: 14px; flex-wrap: wrap; margin-bottom: 12px; align-items: flex-end; }
+    .field { display: flex; flex-direction: column; gap: 5px; flex: 1; min-width: 150px; }
+    label { font-size: 0.8rem; font-weight: 600; color: var(--muted); }
+    select, input[type="number"], textarea {
+      border: 1px solid #cbd5e1;
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 0.9rem;
+      font-family: inherit;
+      background: #fff;
+    }
+    textarea { width: 100%; min-height: 92px; resize: vertical; font-family: ui-monospace, Menlo, monospace; font-size: 0.85rem; }
+    button {
+      background: var(--accent);
+      color: #fff;
+      border: none;
+      border-radius: 8px;
+      padding: 10px 18px;
+      font-size: 0.9rem;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:disabled { opacity: 0.55; cursor: not-allowed; }
+    button.secondary { background: #334155; }
+    .parity-banner {
+      display: none;
+      margin-bottom: 16px;
+      padding: 10px 16px;
+      border-radius: 10px;
+      font-size: 0.88rem;
+      font-weight: 600;
+    }
+    .parity-ok { background: #ecfdf5; border: 1px solid #6ee7b7; color: #065f46; }
+    .parity-info { background: #eff6ff; border: 1px solid #93c5fd; color: #1e3a8a; }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+    @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .panel-head {
+      padding: 13px 16px;
+      border-bottom: 1px solid var(--border);
+      background: #f1f5f9;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .panel-title { font-weight: 650; font-size: 0.96rem; }
+    .speedup-badge {
+      background: #0f766e;
+      color: #fff;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 700;
+    }
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      border-bottom: 1px solid var(--border);
+      background: #fafafa;
+    }
+    .stat { padding: 10px 12px; border-right: 1px solid var(--border); }
+    .stat:last-child { border-right: none; }
+    .stat .k { font-size: 0.73rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.03em; }
+    .stat .v { font-size: 1.08rem; font-weight: 700; font-family: ui-monospace, Menlo, monospace; margin-top: 2px; }
+    .output {
+      padding: 16px;
+      min-height: 290px;
+      max-height: 460px;
+      overflow-y: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-size: 0.86rem;
+      line-height: 1.65;
+    }
+    .tok-accepted { background: var(--acc-bg); color: var(--acc-fg); border-radius: 3px; padding: 1px 0; }
+    .tok-bonus { background: var(--bonus-bg); color: var(--bonus-fg); border-radius: 3px; padding: 1px 0; font-weight: 600; }
+    .tok-corrected { background: var(--corr-bg); color: var(--corr-fg); border-radius: 3px; padding: 1px 0; }
+    .legend {
+      display: flex;
+      gap: 16px;
+      flex-wrap: wrap;
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin-top: 10px;
+    }
+    .swatch { display: inline-block; width: 12px; height: 12px; border-radius: 3px; vertical-align: middle; margin-right: 5px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>Lossless Speculative Decoding — Interactive Engine Demo</h1>
+      <div class="sub">Nankai University NLP Course Project (Track B: Demonstration) · Self-Implemented KV-Cache Engine</div>
+    </div>
+    <div class="hw-pill" id="hwInfo">Connecting...</div>
+  </header>
+
+  <main>
+    <section class="controls">
+      <div class="row">
+        <div class="field" style="flex: 2.2;">
+          <label for="presetSelect">Benchmark Preset Prompt (Writing / Code Refactoring / Summarization)</label>
+          <select id="presetSelect"><option value="">-- Custom Prompt --</option></select>
+        </div>
+        <div class="field" style="flex: 1.4;">
+          <label for="drafterSelect">Speculative Drafting Strategy</label>
+          <select id="drafterSelect">
+            <option value="speculative_small_lm">Small Draft LM (KV-Cache Rollout)</option>
+            <option value="speculative_lookup">N-gram Prompt Lookup (Zero Extra Params)</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="kInput">Draft Length K</label>
+          <input id="kInput" type="number" min="1" max="10" value="5" />
+        </div>
+        <div class="field">
+          <label for="maxTokInput">Max New Tokens</label>
+          <input id="maxTokInput" type="number" min="16" max="512" value="160" />
+        </div>
+        <div class="field">
+          <label for="tempInput">Temperature (0 = Greedy)</label>
+          <input id="tempInput" type="number" min="0" max="1.5" step="0.1" value="0.0" />
+        </div>
+      </div>
+
+      <div class="field" style="margin-bottom: 12px;">
+        <label for="promptBox">Input Prompt</label>
+        <textarea id="promptBox">Explain the physical and architectural reasons why autoregressive LLM decoding on modern GPUs is memory-bandwidth bound rather than compute bound at batch size 1.</textarea>
+      </div>
+
+      <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px;">
+        <div style="display: flex; gap: 10px;">
+          <button id="runBothBtn">Run Side-by-Side Comparison (Vanilla vs. Speculative)</button>
+          <button id="runSpecOnlyBtn" class="secondary">Run Speculative Only</button>
+        </div>
+        <div class="legend">
+          <span><i class="swatch" style="background: var(--acc-bg); border: 1px solid #6ee7b7;"></i>Draft Accepted</span>
+          <span><i class="swatch" style="background: var(--bonus-bg); border: 1px solid #93c5fd;"></i>All-K Bonus Token (+1 free)</span>
+          <span><i class="swatch" style="background: var(--corr-bg); border: 1px solid #fca5a5;"></i>Target Corrected / Resampled</span>
+        </div>
+      </div>
+    </section>
+
+    <div id="parityBanner" class="parity-banner"></div>
+
+    <section class="grid">
+      <div class="panel">
+        <div class="panel-head">
+          <span class="panel-title">Vanilla Autoregressive Baseline (1 token / pass)</span>
+          <span style="font-size: 0.8rem; color: var(--muted);">1.00× Reference</span>
+        </div>
+        <div class="stats">
+          <div class="stat"><div class="k">Throughput</div><div class="v" id="vTps">—</div></div>
+          <div class="stat"><div class="k">Tokens</div><div class="v" id="vTok">—</div></div>
+          <div class="stat"><div class="k">Target Passes</div><div class="v" id="vPass">—</div></div>
+          <div class="stat"><div class="k">Elapsed</div><div class="v" id="vTime">—</div></div>
+        </div>
+        <div class="output" id="vOut"></div>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <span class="panel-title" id="sTitle">Speculative Decoding Engine</span>
+          <span class="speedup-badge" id="sSpeedup">— ×</span>
+        </div>
+        <div class="stats">
+          <div class="stat"><div class="k">Throughput</div><div class="v" id="sTps">—</div></div>
+          <div class="stat"><div class="k">Accept Rate</div><div class="v" id="sAcc">—</div></div>
+          <div class="stat"><div class="k">Tok / Target Pass</div><div class="v" id="sTpp">—</div></div>
+          <div class="stat"><div class="k">Target Passes</div><div class="v" id="sPass">—</div></div>
+        </div>
+        <div class="output" id="sOut"></div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    let presets = [];
+    const el = (id) => document.getElementById(id);
+
+    async function loadInfo() {
+      const res = await fetch('/api/info');
+      const data = await res.json();
+      const draftLabel = data.draft_model ? ` + Draft: ${data.draft_model}` : ' (Prompt Lookup)';
+      el('hwInfo').textContent = `${data.accelerator} | Target: ${data.target_model}${draftLabel}`;
+      if (!data.has_small_lm) {
+        el('drafterSelect').value = 'speculative_lookup';
+      }
+      presets = data.presets || [];
+      const sel = el('presetSelect');
+      presets.forEach((p, idx) => {
+        const opt = document.createElement('option');
+        opt.value = String(idx);
+        opt.textContent = `[${p.domain.toUpperCase()}] ${p.id} — ${p.prompt.slice(0, 72)}...`;
+        sel.appendChild(opt);
+      });
+      sel.addEventListener('change', () => {
+        if (sel.value !== '') {
+          const item = presets[Number(sel.value)];
+          el('promptBox').value = item.prompt;
+        }
+      });
+    }
+
+    async function runStream(mode, outContainer, onStep, onDone) {
+      outContainer.innerHTML = '';
+      const body = {
+        prompt: el('promptBox').value,
+        mode,
+        k: Number(el('kInput').value),
+        max_new_tokens: Number(el('maxTokInput').value),
+        temperature: Number(el('tempInput').value),
+        top_p: 0.9,
+        seed: 42,
+      };
+      const res = await fetch('/api/stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) {
+        const err = await res.text();
+        throw new Error(err);
+      }
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let doneData = null;
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const parts = buffer.split('\n\n');
+        buffer = parts.pop() || '';
+        for (const chunk of parts) {
+          const line = chunk.trim();
+          if (!line.startsWith('data: ')) continue;
+          const evt = JSON.parse(line.slice(6));
+          if (evt.type === 'step') {
+            onStep(evt);
+          } else if (evt.type === 'done') {
+            doneData = evt;
+            onDone(evt);
+          }
+        }
+      }
+      return doneData;
+    }
+
+    function appendSpecTokens(container, stepEvt) {
+      for (const tok of stepEvt.tokens) {
+        const span = document.createElement('span');
+        span.textContent = tok.text;
+        if (tok.kind === 'accepted') {
+          span.className = 'tok-accepted';
+          span.title = `Step #${stepEvt.step_idx}: Draft token accepted`;
+        } else if (tok.kind === 'bonus') {
+          span.className = 'tok-bonus';
+          span.title = `Step #${stepEvt.step_idx}: All K drafts accepted -> free bonus token!`;
+        } else if (tok.kind === 'corrected') {
+          span.className = 'tok-corrected';
+          span.title = tok.rejected_text
+            ? `Step #${stepEvt.step_idx}: Rejected draft "${tok.rejected_text}" -> Target corrected`
+            : `Step #${stepEvt.step_idx}: Target sampled token`;
+        }
+        container.appendChild(span);
+      }
+      container.scrollTop = container.scrollHeight;
+    }
+
+    function setButtonsDisabled(disabled) {
+      el('runBothBtn').disabled = disabled;
+      el('runSpecOnlyBtn').disabled = disabled;
+    }
+
+    el('runSpecOnlyBtn').addEventListener('click', async () => {
+      setButtonsDisabled(true);
+      el('parityBanner').style.display = 'none';
+      const mode = el('drafterSelect').value;
+      el('sTitle').textContent = `Speculative Decoding (K=${el('kInput').value}, ${mode === 'speculative_lookup' ? 'Prompt Lookup' : 'Small LM'})`;
+      try {
+        await runStream(
+          mode,
+          el('sOut'),
+          (evt) => {
+            appendSpecTokens(el('sOut'), evt);
+            el('sTps').textContent = `${evt.live_tps} tok/s`;
+            el('sAcc').textContent = `${(evt.live_acceptance_rate * 100).toFixed(1)}%`;
+            el('sPass').textContent = String(evt.target_passes);
+          },
+          (done) => {
+            el('sTps').textContent = `${done.tokens_per_sec} tok/s`;
+            el('sAcc').textContent = `${(done.acceptance_rate * 100).toFixed(1)}%`;
+            el('sTpp').textContent = `${done.tokens_per_target_pass.toFixed(2)}`;
+            el('sPass').textContent = `${done.target_passes} (${done.elapsed_sec}s)`;
+          }
+        );
+      } catch (e) {
+        alert('Generation failed: ' + e.message);
+      } finally {
+        setButtonsDisabled(false);
+      }
+    });
+
+    el('runBothBtn').addEventListener('click', async () => {
+      setButtonsDisabled(true);
+      el('parityBanner').style.display = 'none';
+      el('sSpeedup').textContent = '...';
+      const mode = el('drafterSelect').value;
+      el('sTitle').textContent = `Speculative Decoding (K=${el('kInput').value}, ${mode === 'speculative_lookup' ? 'Prompt Lookup' : 'Small LM'})`;
+
+      try {
+        const vDone = await runStream(
+          'vanilla',
+          el('vOut'),
+          (evt) => {
+            for (const tok of evt.tokens) {
+              el('vOut').appendChild(document.createTextNode(tok.text));
+            }
+            el('vOut').scrollTop = el('vOut').scrollHeight;
+            el('vTps').textContent = `${evt.live_tps} tok/s`;
+            el('vTok').textContent = String(evt.live_tokens);
+            el('vPass').textContent = String(evt.target_passes);
+          },
+          (done) => {
+            el('vTps').textContent = `${done.tokens_per_sec} tok/s`;
+            el('vTok').textContent = String(done.num_tokens);
+            el('vPass').textContent = String(done.target_passes);
+            el('vTime').textContent = `${done.elapsed_sec}s`;
+          }
+        );
+
+        const sDone = await runStream(
+          mode,
+          el('sOut'),
+          (evt) => {
+            appendSpecTokens(el('sOut'), evt);
+            el('sTps').textContent = `${evt.live_tps} tok/s`;
+            el('sAcc').textContent = `${(evt.live_acceptance_rate * 100).toFixed(1)}%`;
+            el('sPass').textContent = String(evt.target_passes);
+          },
+          (done) => {
+            el('sTps').textContent = `${done.tokens_per_sec} tok/s`;
+            el('sAcc').textContent = `${(done.acceptance_rate * 100).toFixed(1)}%`;
+            el('sTpp').textContent = `${done.tokens_per_target_pass.toFixed(2)}`;
+            el('sPass').textContent = `${done.target_passes} (${done.elapsed_sec}s)`;
+          }
+        );
+
+        if (vDone && sDone) {
+          const sp = sDone.tokens_per_sec / Math.max(vDone.tokens_per_sec, 1e-6);
+          el('sSpeedup').textContent = `${sp.toFixed(2)}× Speedup`;
+          const banner = el('parityBanner');
+          banner.style.display = 'block';
+          const savedPct = ((1 - sDone.target_passes / Math.max(vDone.target_passes, 1)) * 100).toFixed(1);
+          if (Number(el('tempInput').value) === 0) {
+            const exact = JSON.stringify(vDone.output_ids) === JSON.stringify(sDone.output_ids);
+            banner.className = 'parity-banner ' + (exact ? 'parity-ok' : 'parity-info');
+            banner.textContent = exact
+              ? `Lossless Greedy Parity Verified: 100% token-by-token identical output (${sDone.num_tokens} tokens) while cutting target forward passes by ${savedPct}% (${vDone.target_passes} -> ${sDone.target_passes}) and achieving ${sp.toFixed(2)}× speedup.`
+              : `Completed (${sp.toFixed(2)}× speedup, ${savedPct}% fewer target passes). Note: BF16 GEMV vs. GEMM 1-ULP rounding divergence observed; run in FP32 for strict bit-exact greedy parity.`;
+          } else {
+            banner.className = 'parity-banner parity-info';
+            banner.textContent = `Lossless Speculative Sampling (T=${el('tempInput').value}): ${sp.toFixed(2)}× speedup, ${(sDone.acceptance_rate * 100).toFixed(1)}% draft acceptance, cutting target forward passes by ${savedPct}% while preserving the exact target output distribution via residual resampling.`;
+          }
+        }
+      } catch (e) {
+        alert('Comparison failed: ' + e.message);
+      } finally {
+        setButtonsDisabled(false);
+      }
+    });
+
+    loadInfo();
+  </script>
+</body>
+</html>

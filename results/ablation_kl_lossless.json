@@ -1,0 +1,98 @@
+{
+  "lossless_small_lm": [
+    {
+      "trials": 100,
+      "kl_divergence": 0.064764,
+      "tv_distance": 0.090107
+    },
+    {
+      "trials": 300,
+      "kl_divergence": 0.041876,
+      "tv_distance": 0.082308
+    },
+    {
+      "trials": 1000,
+      "kl_divergence": 0.015119,
+      "tv_distance": 0.05443
+    },
+    {
+      "trials": 3000,
+      "kl_divergence": 0.002652,
+      "tv_distance": 0.02277
+    },
+    {
+      "trials": 10000,
+      "kl_divergence": 0.001188,
+      "tv_distance": 0.013656
+    },
+    {
+      "trials": 30000,
+      "kl_divergence": 0.000228,
+      "tv_distance": 0.006322
+    }
+  ],
+  "lossless_prompt_lookup": [
+    {
+      "trials": 100,
+      "kl_divergence": 0.096397,
+      "tv_distance": 0.127372
+    },
+    {
+      "trials": 300,
+      "kl_divergence": 0.04189,
+      "tv_distance": 0.10391
+    },
+    {
+      "trials": 1000,
+      "kl_divergence": 0.010538,
+      "tv_distance": 0.046702
+    },
+    {
+      "trials": 3000,
+      "kl_divergence": 0.003856,
+      "tv_distance": 0.028874
+    },
+    {
+      "trials": 10000,
+      "kl_divergence": 0.000867,
+      "tv_distance": 0.011927
+    },
+    {
+      "trials": 30000,
+      "kl_divergence": 0.000304,
+      "tv_distance": 0.006835
+    }
+  ],
+  "naive_biased_resample": [
+    {
+      "trials": 100,
+      "kl_divergence": 0.150506,
+      "tv_distance": 0.22444
+    },
+    {
+      "trials": 300,
+      "kl_divergence": 0.08772,
+      "tv_distance": 0.154475
+    },
+    {
+      "trials": 1000,
+      "kl_divergence": 0.077538,
+      "tv_distance": 0.152304
+    },
+    {
+      "trials": 3000,
+      "kl_divergence": 0.086968,
+      "tv_distance": 0.16619
+    },
+    {
+      "trials": 10000,
+      "kl_divergence": 0.080679,
+      "tv_distance": 0.161757
+    },
+    {
+      "trials": 30000,
+      "kl_divergence": 0.075132,
+      "tv_distance": 0.155224
+    }
+  ]
+}

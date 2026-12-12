@@ -1,0 +1,116 @@
+{
+  "num_prompts": 12,
+  "max_new_tokens": 96,
+  "small_lm_exact_match_rate": 1.0,
+  "lookup_exact_match_rate": 1.0,
+  "records": [
+    {
+      "id": "writing_01",
+      "domain": "writing",
+      "tokens": 96,
+      "small_lm_exact_match": true,
+      "small_lm_prefix_match": 1.0,
+      "lookup_exact_match": true,
+      "lookup_prefix_match": 1.0
+    },
+    {
+      "id": "writing_02",
+      "domain": "writing",
+      "tokens": 96,
+      "small_lm_exact_match": true,
+      "small_lm_prefix_match": 1.0,
+      "lookup_exact_match": true,
+      "lookup_prefix_match": 1.0
+    },
+    {
+      "id": "writing_03",
+      "domain": "writing",
+      "tokens": 96,
+      "small_lm_exact_match": true,
+      "small_lm_prefix_match": 1.0,
+      "lookup_exact_match": true,
+      "lookup_prefix_match": 1.0
+    },
+    {
+      "id": "writing_04",
+      "domain": "writing",
+      "tokens": 96,
+      "small_lm_exact_match": true,
+      "small_lm_prefix_match": 1.0,
+      "lookup_exact_match": true,
+      "lookup_prefix_match": 1.0
+    },
+    {
+      "id": "code_01",
+      "domain": "code",
+      "tokens": 96,
+      "small_lm_exact_match": true,
+      "small_lm_prefix_match": 1.0,
+      "lookup_exact_match": true,
+      "lookup_prefix_match": 1.0
+    },
+    {
+      "id": "code_02",
+      "domain": "code",
+      "tokens": 96,
+      "small_lm_exact_match": true,
+      "small_lm_prefix_match": 1.0,
+      "lookup_exact_match": true,
+      "lookup_prefix_match": 1.0
+    },
+    {
+      "id": "code_03",
+      "domain": "code",
+      "tokens": 96,
+      "small_lm_exact_match": true,
+      "small_lm_prefix_match": 1.0,
+      "lookup_exact_match": true,
+      "lookup_prefix_match": 1.0
+    },
+    {
+      "id": "code_04",
+      "domain": "code",
+      "tokens": 96,
+      "small_lm_exact_match": true,
+      "small_lm_prefix_match": 1.0,
+      "lookup_exact_match": true,
+      "lookup_prefix_match": 1.0
+    },
+    {
+      "id": "sum_01",
+      "domain": "summarization",
+      "tokens": 96,
+      "small_lm_exact_match": true,
+      "small_lm_prefix_match": 1.0,
+      "lookup_exact_match": true,
+      "lookup_prefix_match": 1.0
+    },
+    {
+      "id": "sum_02",
+      "domain": "summarization",
+      "tokens": 96,
+      "small_lm_exact_match": true,
+      "small_lm_prefix_match": 1.0,
+      "lookup_exact_match": true,
+      "lookup_prefix_match": 1.0
+    },
+    {
+      "id": "sum_03",
+      "domain": "summarization",
+      "tokens": 96,
+      "small_lm_exact_match": true,
+      "small_lm_prefix_match": 1.0,
+      "lookup_exact_match": true,
+      "lookup_prefix_match": 1.0
+    },
+    {
+      "id": "sum_04",
+      "domain": "summarization",
+      "tokens": 96,
+      "small_lm_exact_match": true,
+      "small_lm_prefix_match": 1.0,
+      "lookup_exact_match": true,
+      "lookup_prefix_match": 1.0
+    }
+  ]
+}

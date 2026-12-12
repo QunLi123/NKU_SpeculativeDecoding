@@ -7,5 +7,24 @@
 *.toc
 *.synctex.gz
 
-# keep compiled PDFs (proposal) tracked
+# keep compiled PDFs (proposal) ignored when redundant, track official Team04 deliverables
 proposal/proposal.pdf
+report/main.pdf
+
+# Python & caches
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+.DS_Store
+
+# Local / server model symlinks or weights
+models/
+*.pt
+*.pth
+*.safetensors

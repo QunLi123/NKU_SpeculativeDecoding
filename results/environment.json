@@ -1,0 +1,12 @@
+{
+  "timestamp": "2026-12-12 18:06:33 +0800",
+  "platform": "Linux-5.10.134-19.100.al8.x86_64-x86_64-with-glibc2.32",
+  "python": "3.11.18",
+  "torch": "2.8.0+cu128",
+  "device": "cuda:7",
+  "gpu_name": "NVIDIA L20X",
+  "dtype": "torch.bfloat16",
+  "max_new_tokens": 192,
+  "num_prompts_full": 30,
+  "num_prompts_ablation": 12
+}

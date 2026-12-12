@@ -1,0 +1,152 @@
+[
+  {
+    "id": "writing_01",
+    "domain": "writing",
+    "prompt": "Explain the physical and architectural reasons why autoregressive LLM decoding on modern GPUs is memory-bandwidth bound rather than compute bound at batch size 1, using arithmetic intensity (FLOPs per byte) to illustrate your argument."
+  },
+  {
+    "id": "writing_02",
+    "domain": "writing",
+    "prompt": "Compare the trade-offs between rotary position embeddings (RoPE) and learned absolute position embeddings when extrapolating Transformer language models to long contexts."
+  },
+  {
+    "id": "writing_03",
+    "domain": "writing",
+    "prompt": "Write a concise analytical essay comparing how railway networks in the 19th century and fiber-optic internet cables in the late 20th century reshaped urban economic geography."
+  },
+  {
+    "id": "writing_04",
+    "domain": "writing",
+    "prompt": "Describe three distinct failure modes of reinforcement learning from human feedback (RLHF) in large language models, such as reward hacking and sycophancy, and propose concrete mitigations."
+  },
+  {
+    "id": "writing_05",
+    "domain": "writing",
+    "prompt": "Write a vivid short scene set inside an high-altitude astronomical observatory in the Atacama Desert at 3:00 AM when an unexpected transient signal appears on the spectrometer."
+  },
+  {
+    "id": "writing_06",
+    "domain": "writing",
+    "prompt": "Explain how B-trees and Log-Structured Merge (LSM) trees differ in write amplification, read amplification, and space amplification for modern SSD storage engines."
+  },
+  {
+    "id": "writing_07",
+    "domain": "writing",
+    "prompt": "Discuss why floating-point matrix multiplication is non-associative and how kernel tile reductions cause subtle numerical differences between batch-size-1 and batched LLM inference."
+  },
+  {
+    "id": "writing_08",
+    "domain": "writing",
+    "prompt": "Outline a rigorous experimental protocol to distinguish genuine multi-step reasoning from training-set memorization when evaluating mathematical problem solving in language models."
+  },
+  {
+    "id": "writing_09",
+    "domain": "writing",
+    "prompt": "Compare grouped-query attention (GQA) and multi-head latent attention (MLA) in terms of KV-cache memory footprint and decoding throughput."
+  },
+  {
+    "id": "writing_10",
+    "domain": "writing",
+    "prompt": "Explain the thermodynamic principles behind why phase-change cooling loops are increasingly replacing air cooling in high-density AI accelerator racks."
+  },
+  {
+    "id": "code_01",
+    "domain": "code",
+    "prompt": "Refactor the following Python LRU cache implementation to add full PEP 484 type annotations, thread safety with `threading.RLock`, a `peek(key)` method that does not update recency, and input validation for `capacity <= 0`. Keep the existing public method names and structure:\n\n```python\nfrom collections import OrderedDict\n\nclass SimpleLRUCache:\n    def __init__(self, capacity):\n        self.capacity = capacity\n        self.store = OrderedDict()\n        self.hits = 0\n        self.misses = 0\n\n    def get(self, key, default=None):\n        if key not in self.store:\n            self.misses += 1\n            return default\n        self.store.move_to_end(key)\n        self.hits += 1\n        return self.store[key]\n\n    def put(self, key, value):\n        if key in self.store:\n            self.store.move_to_end(key)\n        self.store[key] = value\n        if len(self.store) > self.capacity:\n            self.store.popitem(last=False)\n\n    def stats(self):\n        total = self.hits + self.misses\n        rate = self.hits / total if total else 0.0\n        return {\"hits\": self.hits, \"misses\": self.misses, \"hit_rate\": rate}\n```"
+  },
+  {
+    "id": "code_02",
+    "domain": "code",
+    "prompt": "Refactor the following Python retry decorator to support exponential backoff with optional jitter, configurable retryable exception tuples, and an `on_retry` callback while preserving the helper variable names and signature style:\n\n```python\nimport time\nimport functools\n\ndef retry_call(max_attempts=3, base_delay=0.5, factor=2.0):\n    def decorator(func):\n        @functools.wraps(func)\n        def wrapper(*args, **kwargs):\n            attempt = 0\n            delay = base_delay\n            while True:\n                try:\n                    return func(*args, **kwargs)\n                except Exception as exc:\n                    attempt += 1\n                    if attempt >= max_attempts:\n                        raise exc\n                    time.sleep(delay)\n                    delay = delay * factor\n        return wrapper\n    return decorator\n```"
+  },
+  {
+    "id": "code_03",
+    "domain": "code",
+    "prompt": "Extend and refactor the following `TokenBucketLimiter` class in Python by adding type hints, docstrings, a `try_acquire(tokens=1.0)` non-blocking method, and a `time_until_available(tokens=1.0)` method while keeping existing attribute names:\n\n```python\nimport time\n\nclass TokenBucketLimiter:\n    def __init__(self, rate_per_sec, burst_capacity):\n        self.rate_per_sec = float(rate_per_sec)\n        self.burst_capacity = float(burst_capacity)\n        self.available_tokens = float(burst_capacity)\n        self.last_refill_ts = time.monotonic()\n\n    def _refill(self):\n        now = time.monotonic()\n        elapsed = max(0.0, now - self.last_refill_ts)\n        self.available_tokens = min(\n            self.burst_capacity,\n            self.available_tokens + elapsed * self.rate_per_sec,\n        )\n        self.last_refill_ts = now\n```"
+  },
+  {
+    "id": "code_04",
+    "domain": "code",
+    "prompt": "Refactor the following `RunningStats` streaming mean/variance calculator to add Welford merge support (`merge(other)`), `std()` and `sem()` properties, type hints, and a zero-count guard:\n\n```python\nimport math\n\nclass RunningStats:\n    def __init__(self):\n        self.count = 0\n        self.mean = 0.0\n        self.m2 = 0.0\n        self.min_val = float(\"inf\")\n        self.max_val = float(\"-inf\")\n\n    def update(self, x):\n        self.count += 1\n        delta = x - self.mean\n        self.mean += delta / self.count\n        delta2 = x - self.mean\n        self.m2 += delta * delta2\n        if x < self.min_val:\n            self.min_val = x\n        if x > self.max_val:\n            self.max_val = x\n\n    def variance(self):\n        return self.m2 / (self.count - 1) if self.count > 1 else 0.0\n```"
+  },
+  {
+    "id": "code_05",
+    "domain": "code",
+    "prompt": "Refactor the following `ExperimentLogger` class to use `pathlib.Path`, context-manager protocol (`__enter__`/`__exit__`), automatic timestamp injection, and atomic summary JSON writing while preserving all method and field names:\n\n```python\nimport json\nimport os\n\nclass ExperimentLogger:\n    def __init__(self, output_dir, run_name):\n        self.output_dir = output_dir\n        self.run_name = run_name\n        os.makedirs(self.output_dir, exist_ok=True)\n        self.events_path = os.path.join(self.output_dir, f\"{run_name}_events.jsonl\")\n        self.summary_path = os.path.join(self.output_dir, f\"{run_name}_summary.json\")\n        self._handle = open(self.events_path, \"a\", encoding=\"utf-8\")\n        self.records_written = 0\n\n    def log_step(self, step, metrics):\n        payload = {\"step\": step, \"metrics\": metrics}\n        self._handle.write(json.dumps(payload, ensure_ascii=False) + \"\\n\")\n        self._handle.flush()\n        self.records_written += 1\n\n    def write_summary(self, summary):\n        with open(self.summary_path, \"w\", encoding=\"utf-8\") as f:\n            json.dump(summary, f, indent=2, ensure_ascii=False)\n\n    def close(self):\n        if self._handle:\n            self._handle.close()\n```"
+  },
+  {
+    "id": "code_06",
+    "domain": "code",
+    "prompt": "Refactor this PyTorch `CausalSelfAttention` module to support an optional KV cache tuple `(past_k, past_v)`, boolean `use_cache` flag, and explicit input shape assertions while preserving module and attribute names:\n\n```python\nimport math\nimport torch\nimport torch.nn as nn\nimport torch.nn.functional as F\n\nclass CausalSelfAttention(nn.Module):\n    def __init__(self, d_model: int, n_heads: int, dropout: float = 0.0):\n        super().__init__()\n        assert d_model % n_heads == 0\n        self.d_model = d_model\n        self.n_heads = n_heads\n        self.head_dim = d_model // n_heads\n        self.q_proj = nn.Linear(d_model, d_model, bias=False)\n        self.k_proj = nn.Linear(d_model, d_model, bias=False)\n        self.v_proj = nn.Linear(d_model, d_model, bias=False)\n        self.o_proj = nn.Linear(d_model, d_model, bias=False)\n        self.dropout = dropout\n\n    def forward(self, x: torch.Tensor) -> torch.Tensor:\n        bsz, seq_len, _ = x.shape\n        q = self.q_proj(x).view(bsz, seq_len, self.n_heads, self.head_dim).transpose(1, 2)\n        k = self.k_proj(x).view(bsz, seq_len, self.n_heads, self.head_dim).transpose(1, 2)\n        v = self.v_proj(x).view(bsz, seq_len, self.n_heads, self.head_dim).transpose(1, 2)\n        out = F.scaled_dot_product_attention(q, k, v, is_causal=True, dropout_p=self.dropout)\n        out = out.transpose(1, 2).contiguous().view(bsz, seq_len, self.d_model)\n        return self.o_proj(out)\n```"
+  },
+  {
+    "id": "code_07",
+    "domain": "code",
+    "prompt": "Refactor the following `ConfigValidator` Python utility to collect all validation errors instead of failing on the first error, return a typed `ValidationResult` dataclass, and preserve every field rule name:\n\n```python\ndef validate_training_config(cfg: dict) -> bool:\n    required_keys = [\"model_name\", \"learning_rate\", \"batch_size\", \"max_steps\", \"warmup_ratio\"]\n    for key in required_keys:\n        if key not in cfg:\n            raise ValueError(f\"Missing required key: {key}\")\n    if not (1e-7 <= float(cfg[\"learning_rate\"]) <= 1.0):\n        raise ValueError(\"learning_rate out of range [1e-7, 1.0]\")\n    if int(cfg[\"batch_size\"]) <= 0:\n        raise ValueError(\"batch_size must be positive\")\n    if int(cfg[\"max_steps\"]) < 10:\n        raise ValueError(\"max_steps must be >= 10\")\n    if not (0.0 <= float(cfg[\"warmup_ratio\"]) < 0.5):\n        raise ValueError(\"warmup_ratio must be in [0.0, 0.5)\")\n    return True\n```"
+  },
+  {
+    "id": "code_08",
+    "domain": "code",
+    "prompt": "Refactor the following `WeightedReservoirSampler` class to add type annotations, reproducible `random.Random(seed)` RNG injection, a `reset()` method, and deterministic unit tests in a `if __name__ == \"__main__\":` block:\n\n```python\nimport math\nimport heapq\nimport random\n\nclass WeightedReservoirSampler:\n    def __init__(self, k):\n        self.k = k\n        self.heap = []\n        self.seen = 0\n\n    def add(self, item, weight):\n        if weight <= 0:\n            return\n        self.seen += 1\n        u = random.random()\n        key = u ** (1.0 / weight)\n        if len(self.heap) < self.k:\n            heapq.heappush(self.heap, (key, self.seen, item))\n        elif key > self.heap[0][0]:\n            heapq.heapreplace(self.heap, (key, self.seen, item))\n\n    def sample(self):\n        return [entry[2] for entry in sorted(self.heap, reverse=True)]\n```"
+  },
+  {
+    "id": "code_09",
+    "domain": "code",
+    "prompt": "Refactor the following `CosineWarmupScheduler` helper into a clean dataclass with input validation, a `step_values(total_steps)` list helper, and state serialization (`to_dict` / `from_dict`) preserving exact attribute names:\n\n```python\nimport math\n\nclass CosineWarmupScheduler:\n    def __init__(self, base_lr, min_lr, warmup_steps, max_steps):\n        self.base_lr = base_lr\n        self.min_lr = min_lr\n        self.warmup_steps = warmup_steps\n        self.max_steps = max_steps\n\n    def get_lr(self, step):\n        if step < self.warmup_steps:\n            return self.base_lr * (step + 1) / max(1, self.warmup_steps)\n        if step >= self.max_steps:\n            return self.min_lr\n        progress = (step - self.warmup_steps) / max(1, self.max_steps - self.warmup_steps)\n        cosine = 0.5 * (1.0 + math.cos(math.pi * progress))\n        return self.min_lr + (self.base_lr - self.min_lr) * cosine\n```"
+  },
+  {
+    "id": "code_10",
+    "domain": "code",
+    "prompt": "Refactor the following `PromptTemplateRegistry` class to support default parameter values, missing-placeholder diagnostics, immutable template listing, and full type annotations while keeping existing method names:\n\n```python\nimport string\n\nclass PromptTemplateRegistry:\n    def __init__(self):\n        self._templates = {}\n\n    def register(self, name, template_str, overwrite=False):\n        if name in self._templates and not overwrite:\n            raise KeyError(f\"Template '{name}' already registered\")\n        self._templates[name] = template_str\n\n    def render(self, name, **kwargs):\n        if name not in self._templates:\n            raise KeyError(f\"Unknown template '{name}'\")\n        tpl = self._templates[name]\n        return tpl.format(**kwargs)\n```"
+  },
+  {
+    "id": "sum_01",
+    "domain": "summarization",
+    "prompt": "Summarize the following technical report into 4 structured bullet points preserving exact model names, hardware specifications, numeric throughput figures, and key findings:\n\nPassage:\nOn November 18, 2026, the Nankai Systems Lab evaluated lossless speculative decoding across two open-weight language model families on an NVIDIA L20X accelerator with 140 GiB HBM3e memory. Using Qwen3-8B as the primary target model and Qwen3-0.6B as the speculative draft model with draft horizon K = 5, end-to-end single-stream greedy generation throughput increased from 41.8 tokens/s on the autoregressive KV-cache baseline to 98.6 tokens/s, achieving a 2.36x wall-clock speedup with a 76.4% token acceptance rate. On document summarization and code refactoring tasks, zero-parameter N-gram Prompt Lookup Decoding (max_ngram = 4) reached 84.2 tokens/s (2.01x speedup) without allocating any secondary model weights, though its speedup dropped to 1.08x on open-ended creative writing where input-output lexical overlap was below 9%. All greedy outputs matched the autoregressive baseline 100% token-for-token under FP32 verification."
+  },
+  {
+    "id": "sum_02",
+    "domain": "summarization",
+    "prompt": "Extract a structured executive summary (Key Metrics, Root Cause, Remediation Timeline, Affected Regions) preserving exact dates, identifiers, and numbers from the incident report below:\n\nIncident Report #INC-2026-0842:\nBetween 02:14 UTC and 03:41 UTC on October 29, 2026, the Aurora-East inference gateway in cn-shanghai-b and ap-northeast-1 experienced elevated p99 time-to-first-token (TTFT) latency peaking at 4,820 ms compared to the 380 ms SLA target. Post-mortem telemetry traced the degradation to firmware revision v4.18.3 on the PCIe Gen5 switch fabric, which throttled host-to-device KV-cache prefix transfers from 54.2 GB/s down to 7.9 GB/s whenever dynamic page migration exceeded 85% pool occupancy. Automated canary rollback to firmware v4.17.9 began at 03:19 UTC, restoring p99 TTFT to 345 ms by 03:41 UTC with zero dropped customer requests. Permanent patch v4.18.5 is scheduled for fleet rollout on November 12, 2026."
+  },
+  {
+    "id": "sum_03",
+    "domain": "summarization",
+    "prompt": "Summarize the following oceanographic deployment briefing into concise bullet points retaining exact vessel names, coordinates, sensor models, depths, and dates:\n\nBriefing:\nDuring Expedition Australis-VII (September 4 to September 26, 2026), research vessel R/V Haiyang-12 deployed eighteen autonomous Argo-DeepFloat-9X profilers along the Kermadec Trench transect between 28.4°S, 176.9°W and 34.1°S, 178.2°W. Equipped with SeaBird SBE-61 conductivity-temperature-depth (CTD) payloads and optical dissolved-oxygen sensors, the floats recorded abyssal water mass intrusions down to 5,850 meters. Preliminary profiles revealed a +0.042 °C warming anomaly below 4,200 meters relative to the 2016–2024 decadal baseline, accompanied by a 3.8 micromol/kg decline in dissolved oxygen across Antarctic Bottom Water filaments. Full calibrated NetCDF datasets will be archived at the Global Ocean Data Center on December 15, 2026."
+  },
+  {
+    "id": "sum_04",
+    "domain": "summarization",
+    "prompt": "Produce a structured summary (Dataset, Model Variants, Quantitative Results, Main Limitation) preserving exact benchmark scores and model names from the passage below:\n\nPassage:\nWe benchmarked three retrieval-augmented code generation pipelines on RepoEval-2026 (1,240 multi-file Python and Rust tasks). Baseline dense retrieval using BGE-Code-v2-1.5B achieved 52.4% Pass@1 with a median retrieval latency of 19.6 ms. Adding AST-aware symbol graph expansion (GraphRAG-AST) boosted Pass@1 to 63.8% while increasing median retrieval latency to 47.2 ms. Combining GraphRAG-AST with cross-encoder reranking via Qwen2.5-Coder-1.5B-Rerank reached 67.1% Pass@1 at 112.5 ms retrieval latency. However, when repository size exceeded 250,000 lines of code, cross-file type alias resolution failed on 18.3% of Rust macro-generated modules, indicating a need for compiler-assisted indexing."
+  },
+  {
+    "id": "sum_05",
+    "domain": "summarization",
+    "prompt": "Summarize the clinical trial abstract below into four bullet points (Study Design, Cohort, Efficacy Endpoints, Safety Profile) keeping all exact percentages, dosages, and p-values:\n\nAbstract:\nIn the Phase III CARDIO-NOVA randomized double-blind trial (NCT06491820), 2,480 adults with symptomatic heart failure with preserved ejection fraction (HFpEF, LVEF >= 50%) across 94 centers were assigned 1:1 to oral celivaptan 15 mg once daily or matching placebo for 52 weeks. The primary composite endpoint of cardiovascular death or first worsening heart-failure hospitalization occurred in 11.4% (141/1,240) of the celivaptan group versus 16.2% (201/1,240) of the placebo group (hazard ratio 0.68; 95% CI 0.55–0.84; p = 0.0003). Mean Kansas City Cardiomyopathy Questionnaire clinical summary score improved by +8.7 points versus +4.9 points on placebo (p < 0.001). Serious adverse events occurred in 21.8% of celivaptan recipients and 23.1% of placebo recipients, with transient mild hyperkalemia (> 5.5 mmol/L) observed in 3.4% vs. 1.9%."
+  },
+  {
+    "id": "sum_06",
+    "domain": "summarization",
+    "prompt": "Extract the exact financial highlights, segment revenues, capital expenditure figures, and forward guidance in bullet form from the earnings release below:\n\nRelease:\nHelios Semiconductor Corp. reported Q3 FY2026 revenue of $4.86 billion, up 31.4% year-over-year and 8.2% sequentially, exceeding consensus estimates of $4.69 billion. Data Center Optical Interconnect revenue reached $2.94 billion (+48.7% YoY), driven by volume shipments of 1.6-Terabit silicon photonics transceivers, while Automotive Lidar & Sensing contributed $1.12 billion (+14.1% YoY) and Industrial Metrology delivered $800 million (+3.5% YoY). Non-GAAP gross margin expanded 210 basis points to 61.8%, generating free cash flow of $1.39 billion after $510 million in wafer-fab capital expenditures in Dresden and Hsinchu. For Q4 FY2026, management guided revenue to $5.15–$5.30 billion with non-GAAP gross margin between 62.0% and 62.5%."
+  },
+  {
+    "id": "sum_07",
+    "domain": "summarization",
+    "prompt": "Summarize the grid-scale battery storage pilot report below, preserving exact site names, megawatt-hour capacities, round-trip efficiencies, and temperature figures:\n\nReport:\nFrom January through August 2026, the Qinghai Clean Grid Consortium operated two co-located long-duration storage arrays at the Gonghe 3,200-meter plateau substation: a 400 MWh sodium-ion phosphate block (NaFePO4-Gen3) and a 600 MWh iron-chromium redox flow facility (FeCr-Flow-600). Across 210 daily solar-curtailment charge-discharge cycles, NaFePO4-Gen3 delivered an AC-to-AC round-trip efficiency of 87.9% and retained 94.1% rated discharge power during winter ambient lows of -26.5 °C without auxiliary resistive heating. FeCr-Flow-600 achieved 74.6% AC-to-AC round-trip efficiency over 8-hour discharge windows with zero measurable electrolyte capacity fade (< 0.15%) and levelized storage cost of $41.20/MWh."
+  },
+  {
+    "id": "sum_08",
+    "domain": "summarization",
+    "prompt": "Summarize the archaeological excavation notice below into structured bullet points preserving exact site names, radiocarbon dates, artifact counts, and isotope findings:\n\nNotice:\nExcavations at Trench IV of the Liangchengzhen coastal settlement in Shandong Province during the 2026 spring season uncovered a sealed Longshan-period craft workshop dating via AMS radiocarbon of charred millet grains to 2340–2190 BCE (95.4% probability, Beta-781204). Archaeologists cataloged 318 jade working blanks, 47 rotary tabular sandstone drills, and 12 thin-walled black eggshell pottery goblets (< 0.5 mm wall thickness). Strontium and oxygen stable-isotope ratios (87Sr/86Sr = 0.7118–0.7124) on nephrite debitage indicate raw jade blocks were transported over 460 km via coastal and riverine exchange networks from the Liaodong Peninsula rather than quarried locally."
+  },
+  {
+    "id": "sum_09",
+    "domain": "summarization",
+    "prompt": "Summarize the compiler optimization benchmark report below, preserving all pass names, benchmark suites, compile-time overhead percentages, and geometric mean speedups:\n\nReport:\nIn LLVM 21.1-rc2, the Polyhedral Loop Fusion and Register-Pressure-Aware Vectorizer (PolyVec-RP) pass was evaluated across SPEC CPU 2017 FP and 38 Triton-fallback C++ tensor kernels on AMD EPYC 9755 (Zen 5) processors. Enabling `-fpolyvec-rp` with threshold `--rp-live-limit=28` yielded a 1.19x geometric-mean runtime speedup on tensor contractions and a 1.074x improvement on SPECfp2017 (`510.parest_r` peaked at 1.28x), while reducing L1 data-cache miss rates by 22.6%. Total `-O3` clean build time increased by 6.3%, and binary `.text` section size grew by 2.1% compared to stock LLVM 21.1 `-O3`."
+  },
+  {
+    "id": "sum_10",
+    "domain": "summarization",
+    "prompt": "Summarize the satellite laser communications test log below into concise bullet points preserving satellite IDs, orbital altitudes, wavelengths, data rates, and bit-error rates:\n\nTest Log:\nOn November 3, 2026, low-Earth-orbit relay terminal LeoLink-09 (altitude 545 km, inclination 53.2°) established a bidirectional 1550.12 nm coherent optical crosslink with medium-Earth-orbit node MeoRelay-02 (altitude 8,062 km) across a slant range of 11,420 km. Using adaptive dual-polarization QPSK modulation and fine-steering MEMS mirrors with 1.4 microradian pointing RMS jitter, the link sustained 100 Gbps throughput for 38 minutes 15 seconds with a pre-FEC bit-error rate of 2.1e-4 and zero post-LDPC frame losses. Link acquisition from cold ephemeris handoff completed in 4.7 seconds."
+  }
+]
