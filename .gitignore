@@ -28,3 +28,8 @@ models/
 *.pt
 *.pth
 *.safetensors
+
+# Ascend runtime artifacts
+kernel_meta/
+fusion_result.json
+*.log
