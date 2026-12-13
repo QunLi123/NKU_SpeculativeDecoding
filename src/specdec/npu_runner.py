@@ -104,29 +104,23 @@ class NpuGraphStepper:
                 _ = _step(static_in, static_pos)
         torch.npu.synchronize()
 
+        # NOTE: on CANN 8.3.RC1 + torch_npu 2.6 a HuggingFace forward is *not* capturable:
+        # ACL rejects the capture with 107025 ("capture model contains a stream that was not
+        # joined") and, with the cache removed, 107027
+        # ("AclrtSynchronizeStreamWithTimeout(copy_stream)") -- the forward issues a host->device
+        # copy on torch_npu's copy_stream, and Ascend forbids capturing an unjoined cross-stream
+        # copy. Capture of plain kernels does work (see NPU_PORT.md §2). The strict/relaxed and
+        # explicit-stream variants were all tried; keep one clear failure instead of three.
         graph = torch.npu.NPUGraph()
-        captured = None
-        # ACL rejects captures that contain work on streams it considers "not joined" to the
-        # capture stream; aclnn occasionally dispatches internal work on a helper stream, so we
-        # first try a strict capture on the current stream, then fall back to relaxed mode.
-        for kwargs in (
-            {"stream": torch.npu.current_stream()},
-            {"stream": torch.npu.current_stream(), "capture_error_mode": "relaxed"},
-            {"capture_error_mode": "relaxed"},
-        ):
-            graph = torch.npu.NPUGraph()
-            try:
-                with torch.inference_mode(), torch.npu.graph(graph, **kwargs):
-                    captured = _step(static_in, static_pos)
-                self._capture_mode = str(kwargs)
-                break
-            except RuntimeError as exc:  # pragma: no cover - depends on CANN version
-                captured = None
-                last_exc = exc
-        if captured is None:
-            raise RuntimeError(f"NPU graph capture failed for shape {seq_len}") from last_exc
+        try:
+            with torch.inference_mode(), torch.npu.graph(graph):
+                logits = _step(static_in, static_pos)
+        except RuntimeError as exc:
+            raise RuntimeError(
+                "NPU graph capture of the HF forward is unsupported by this CANN/torch_npu pair "
+                f"(shape=(1,{seq_len})). See NPU_PORT.md §7 for the ACL error chain and workarounds."
+            ) from exc
         torch.npu.synchronize()
-        logits = captured
 
         self._static_in[seq_len] = static_in
         self._static_pos[seq_len] = static_pos

@@ -8,6 +8,25 @@
 
 ---
 
+## 跨平台：Ascend 910B2（`npu-port` 分支）
+
+引擎已移植到华为昇腾 910B2（CANN 8.3.RC1 / torch_npu 2.6），并做了平台侧调优。
+不再使用 CUDA Graph，而是通过 `TASK_QUEUE_ENABLE=2`（批量下发）+ `attn_implementation="sdpa"`
+把 host 下发开销压下来——vanilla 与投机**使用同一套设置**，加速比可比。
+
+| Qwen2.5-7B + 0.5B，30 条 prompt × 128 token，greedy | agg tok/s | 加速比 | TTFT | target PPL |
+|---|---|---|---|---|
+| vanilla（默认环境，K=5） | 20.61 | 1.00× | 72.3 ms | 1.169 |
+| vanilla（`TASK_QUEUE_ENABLE=2`，+35.7%） | 27.96 | 1.00× | 58.2 ms | 1.169 |
+| Prompt Lookup K=10, n∈[2,6] | **43.57** | **1.56×** | **42.2 ms** | 1.169（30/30 逐 token 一致） |
+| ↳ 同配置但默认环境 K=5 | 30.63 | 1.49× | 56.4 ms | 1.169 |
+| Qwen2.5-0.5B draft K=2 | 25.24 | 0.90× | 106.2 ms | 1.167 |
+
+完整数据、公平性契约、调优杠杆量化与受限项见 **[`NPU_PORT.md`](NPU_PORT.md)**；
+复现用 `experiments/run_npu.py`（输出 schema 与 `run_compiled_benchmark.py` 一致，可直接被 `plot_results.py` 消费）。
+
+---
+
 ## 当前进度
 
 - [x] **Phase 1**：Project Proposal（`proposal/Team04_Proposal.pdf`，ACL 官方模板，2 页）
