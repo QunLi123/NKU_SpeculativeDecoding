@@ -167,6 +167,7 @@ def main() -> None:
     ap.add_argument("--max-new-tokens", type=int, default=96)
     ap.add_argument("--attn", default="sdpa", help="attn_implementation; sdpa is ~15%% faster than eager on 910B2")
     ap.add_argument("--device", default="npu:0")
+    ap.add_argument("--dtype", default="bfloat16", help="bfloat16 | float32 (float32 is the losslessness oracle)")
     ap.add_argument("--configs", default="vanilla,lookup:10,small:2")
     ap.add_argument("--graph", action="store_true", help="use the NPU-graph stepper (captured steps)")
     ap.add_argument("--max-cache-len", type=int, default=1024)
@@ -177,7 +178,7 @@ def main() -> None:
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
     dev = resolve_device(args.device)
-    dt = resolve_dtype("bfloat16", dev)
+    dt = resolve_dtype(args.dtype, dev)
     tq = __import__("os").environ.get("TASK_QUEUE_ENABLE", "unset")
 
     tok = AutoTokenizer.from_pretrained(args.target, trust_remote_code=True)
