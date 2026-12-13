@@ -111,21 +111,71 @@ docker run --rm --ipc=host --network=host \
 （`overall` / `by_domain` / `records`，含 `mean_target_ppl`、`exact_match_rate`、`mean_prompt_speedup`），
 因此 `experiments/plot_results.py` 可以直接读 NPU 结果重画图，不需要改绘图代码。
 
-## 7. NPU Graph：目前被 CANN 挡住
+## 7. NPU Graph：已打通（v2）
 
-`src/specdec/npu_runner.py` 提供了与 `StaticModelStepper` 接口完全一致的 `NpuGraphStepper`
-（`cache_len` / `reset` / `rollback_to` / `forward` / `register_compiled_shape` / `_compiled_fns`），
-`SpeculativeDecoder` / `VanillaDecoder` / `SmallModelDrafter` 一行不改即可接入。但捕获失败：
+### 7.1 为什么原来捕获不了
 
-- 单算子可捕获（2000×`add_`：13.6×，0.92 µs/op vs 12.5 µs）；
-- HF model forward 捕获一律失败：
-  - `AclmdlRICaptureEnd … 107025「capture model contains a stream that was not joined」`
-    （`capture_error_mode="relaxed"`、显式 `stream=current_stream()` 均无效）
-  - 去掉 StaticCache（`use_cache=False`）后仍失败：`AclrtSynchronizeStreamWithTimeout(copy_stream) 107027`
-    → forward 内部存在走 `copy_stream` 的 H2D 拷贝，Ascend 图捕获不允许未 join 的跨流拷贝。
+逐模块二分（`experiments/graph_bisect.py` + `experiments/graph_trace.py`）：
 
-下一步可试：换 torch_npu/CANN 版本组合；或绕开 HF forward 手写 decode 图；
-或用现成图引擎（chitu / vLLM-ascend）量"a 的 headroom"做对照。
+| 被测单元 | 能否捕获 |
+|---|---|
+| `embed_tokens` / `lm_head` / `norm` / `mlp` | ✅ |
+| attention（`StaticCache`，含 `index_copy_` 写入） | ✅ |
+| `index_copy_` / 切片写入 单独测 | ✅ |
+| **`Qwen2Model.forward` / `attn_implementation="sdpa"`** | ❌ |
+
+两个互相独立的真凶：
+1. **`create_causal_mask`**（`modeling_qwen2.py:372`）：每步现造 mask，内部 `torch.tensor` 在 CPU 上建再搬上卡 →
+   捕获区内出现 H2D memcpy → `aclrtMemcpy 107030`（relaxed 模式下变成 `107027 copy_stream`）。
+2. **`attn_implementation="sdpa"`**：走 `npu_fusion_attention`，内部有第二条流 → `AclmdlRICaptureEnd 107025
+   "capture model contains a stream that was not joined"`。
+
+### 7.2 做法
+
+`NpuGraphStepper._step` 不走 `model(...)`，而是手写
+`embed → layers(attention_mask=静态 4D mask, position_embeddings=...) → norm → lm_head`：
+
+- mask 是**预分配静态 buffer** `(1,1,S,max_cache_len)`，每步在**图外**用 3 个 kernel 刷新
+  （`cols <= rows + start` 一次性 `where`+`copy_`；早期逐行切片版本要 2S 次 launch，慢 7%）。
+- `cache_position` 也是静态 buffer，每步覆盖内容 → 图里 `index_copy_` 读到的偏移是**动态**的，
+  所以**一张图服务所有解码位置**，不用按位置重捕。
+- `(L-1)` 回滚仍 O(1)：只动游标，stale KV 由刷新后的 mask 挡掉。
+
+### 7.3 两个必须记住的互斥关系
+
+- `TASK_QUEUE_ENABLE=2` **不能**用于图捕获（torch_npu 直接报错）；要用 `1`/`0`/未设。
+- `attn_implementation` 必须 **`eager`** 才能捕获（sdpa 内部第二条流）。
+
+### 7.4 结果（30 条 prompt × 128 token，Qwen2.5-7B，greedy，TQ 未设）
+
+| 路径 | vanilla | Lookup | 相对加速 |
+|---|---|---|---|
+| baseline（eager + sdpa，K=5） | 20.61 | 30.63 | 1.49× |
+| tuned eager（sdpa + `TASK_QUEUE_ENABLE=2`，K=10/n≤6） | 27.96 | 43.57 | 1.56× |
+| **NPU Graph（eager attn + 捕获，K=10/n≤6）** | **46.52** | **60.98** | **1.31×** |
+
+**绝对吞吐**：投机 30.63 → **60.98 tok/s（+99%，接近 2×）**；vanilla 20.61 → 46.52（+126%）。
+**相对加速**反而从 1.56× 掉到 1.31×——因为 vanilla（S=1）吃到的图收益比 verify（S=K+1）大。
+这说明**"K+1 个 token 与 1 个 token 同价"只在 dispatch-bound 时成立**；图化之后 verify 变宽开始要钱。
+
+### 7.5 图化后 K 要重调（负向）
+
+| K | agg tok/s | tpp | 相对 graph vanilla | 与 vanilla 逐 token 一致 |
+|---|---|---|---|---|
+| 3 | 60.05 | 1.49 | 1.30× | 23/30 |
+| 5 | **61.56** | 1.59 | **1.34×** | 23/30 |
+| 8 | 61.13 | 1.65 | 1.33× | 30/30 |
+| 10 | 60.98 | 1.67 | 1.31× | 30/30 |
+
+最优 K 从 eager 时的 10 回落到 **5–8**，且曲线很平（60–61.6 之间，1.30–1.34×）。
+
+### 7.6 ⚠️ 未定性：K=3/5 的逐 token 一致率掉到 23/30
+
+K=8/10 是 30/30，而 K=3/5 只有 23/30（PPL 1.195 vs 1.194）。两种解释：
+(a) BF16 的 GEMM 形状差异（S=4/6 与 S=1 的 tile 归约顺序不同，正是论文 §6.1 记录的现象，量级也对得上）；
+(b) 图路径里 mask/游标有 bug，只是恰好在奇数 S 上不暴露。
+**未做判定**。下一步：同一配置换 `dtype=float32` 重跑，若恢复 30/30 就是 (a)。
+在此之前**不要**声称图路径无损。
 
 ## 8. 公平性契约
 
@@ -140,6 +190,12 @@ vanilla 与投机共享：同一容器、同一 dtype（bf16）、同一 `attn_i
 | `src/specdec/npu_runner.py` | NPU Graph stepper（接口兼容，捕获待版本解锁） |
 | `experiments/run_npu.py` | NPU 基准套件，schema 与 `run_compiled_benchmark.py` 一致 |
 | `experiments/lever_probe.py` | 单步 ms 的杠杆对照（attn impl × task queue）+ 同步微基准 |
+| `experiments/graph_bisect.py` | 逐模块二分「哪一段 forward 不能捕获」 |
+| `experiments/graph_step_probe.py` | 手写 step 的捕获可行性验证（S=1 / S=6） |
+| `experiments/npu_graph_check.py` | 图路径的正确性 + 速度自检（含逐 token parity） |
 | `results/npu_qwen25_7b_full30_tq2.json` | 30 条 prompt 正式结果（TQ=2 + sdpa） |
 | `results/npu_qwen25_7b_tq2.json` | 12 条 prompt 子集 + n-gram 上界消融 |
 | `results/npu_probe_eager.json` | 未调优基线（默认环境，6 条 prompt） |
+| `results/npu_qwen25_7b_full30_graph.json` | 图路径 30 条（K=10，慢版 mask） |
+| `results/npu_qwen25_7b_graph_fastmask.json` | 图路径 30 条（K=10，向量化 mask） |
+| `results/npu_qwen25_7b_graph_ksweep.json` | 图路径 K=3/5/8 扫描 |

@@ -70,21 +70,38 @@ def prefix_match_ratio(a: list[int], b: list[int]) -> float:
     return n / min(len(a), len(b))
 
 
-def build_decoder(cfg: str, target, tok, draft, dev: torch.device):
+def build_decoder(cfg: str, target, tok, draft, dev: torch.device, stepper=None, draft_stepper=None):
     """Parse ``name[:k[:ngram]]`` into ``(decoder, k, label)``; labels follow run_compiled_benchmark.py."""
     parts = cfg.split(":")
     name = parts[0]
     k = int(parts[1]) if len(parts) > 1 else 5
     if name == "vanilla":
-        return VanillaDecoder(target, tok, device=dev), None, "vanilla"
+        return VanillaDecoder(target, tok, device=dev, stepper=stepper, compile_model=stepper is not None), None, "vanilla"
     if name == "lookup":
         ngram = int(parts[2]) if len(parts) > 2 else 4
         dec = SpeculativeDecoder(
-            target, PromptLookupDrafter(max_ngram=ngram, min_ngram=2), tok, device=dev
+            target,
+            PromptLookupDrafter(max_ngram=ngram, min_ngram=2),
+            tok,
+            device=dev,
+            stepper=stepper,
+            compile_model=stepper is not None,
+            compile_k_values=(k,),
         )
         return dec, k, f"prompt_lookup_k{k}" + (f"_ng{ngram}" if ngram != 4 else "")
     if name == "small":
-        dec = SpeculativeDecoder(target, SmallModelDrafter(draft, device=dev), tok, device=dev)
+        drafter = SmallModelDrafter(
+            draft, device=dev, stepper=draft_stepper, compile_model=draft_stepper is not None
+        )
+        dec = SpeculativeDecoder(
+            target,
+            drafter,
+            tok,
+            device=dev,
+            stepper=stepper,
+            compile_model=stepper is not None,
+            compile_k_values=(k,),
+        )
         return dec, k, f"small_lm_k{k}"
     raise ValueError(f"unknown config: {cfg}")
 
@@ -151,6 +168,8 @@ def main() -> None:
     ap.add_argument("--attn", default="sdpa", help="attn_implementation; sdpa is ~15%% faster than eager on 910B2")
     ap.add_argument("--device", default="npu:0")
     ap.add_argument("--configs", default="vanilla,lookup:10,small:2")
+    ap.add_argument("--graph", action="store_true", help="use the NPU-graph stepper (captured steps)")
+    ap.add_argument("--max-cache-len", type=int, default=1024)
     ap.add_argument("--suite-key", default=None, help="top-level key in the JSON (default: <target>_npu)")
     ap.add_argument("--out", type=Path, required=True)
     args = ap.parse_args()
@@ -170,6 +189,25 @@ def main() -> None:
         draft = AutoModelForCausalLM.from_pretrained(
             args.draft, dtype=dt, attn_implementation=args.attn, trust_remote_code=True
         ).to(dev).eval()
+
+    stepper = None
+    draft_stepper = None
+    if args.graph:
+        from specdec.npu_runner import NpuGraphStepper
+
+        shapes = {1}
+        for c in args.configs.split(","):
+            parts = c.split(":")
+            if parts[0] in ("lookup", "small") and len(parts) > 1:
+                shapes.add(int(parts[1]) + 1)
+        stepper = NpuGraphStepper(
+            target, device=dev, max_cache_len=args.max_cache_len, enable_compile=True, compile_shapes=tuple(sorted(shapes))
+        )
+        if draft is not None:
+            draft_stepper = NpuGraphStepper(
+                draft, device=dev, max_cache_len=args.max_cache_len, enable_compile=True, compile_shapes=(1,)
+            )
+        print("[Graph] captured shapes:", sorted(stepper._compiled_fns), flush=True)
 
     prompts = json.loads(args.prompts.read_text(encoding="utf-8"))
     subset: list[dict[str, str]] = []
@@ -193,6 +231,8 @@ def main() -> None:
         "max_new_tokens": args.max_new_tokens,
         "num_prompts": len(subset),
         "data_parallelism": 1,
+        "npu_graph": bool(args.graph),
+        "max_cache_len": args.max_cache_len,
     }
     print("[Env]", json.dumps(env_info, ensure_ascii=False), flush=True)
 
@@ -203,7 +243,7 @@ def main() -> None:
         configs = ["vanilla", *configs]
 
     for cfg in configs:
-        dec, k, label = build_decoder(cfg, target, tok, draft, dev)
+        dec, k, label = build_decoder(cfg, target, tok, draft, dev, stepper, draft_stepper)
         rows: list[dict[str, Any]] = []
         for p in subset:
             ids = encoded[p["id"]]

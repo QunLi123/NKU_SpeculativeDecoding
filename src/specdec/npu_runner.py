@@ -4,17 +4,32 @@ Drop-in replacement for :class:`specdec.static_runner.StaticModelStepper` on Asc
 
 Why this exists
 ---------------
-On a 910B2 with HuggingFace eager execution, a single decode step costs
-``step_ms ≈ 34.6 + 1.15·Φ`` (Φ in billions): the per-token cost is dominated by host-side
-dispatch of ~700 small acnnl ops (≈12.5 µs each) rather than by HBM traffic.  A trivial
-1-element op costs 12.5 µs eagerly but 0.92 µs inside a captured NPU Graph (13.6×), so a
-28-layer 7B step drops from 43 ms to ~10 ms once the whole step is one graph replay.
+On a 910B2 a HuggingFace eager decode step costs ``step_ms ≈ 34.6 + 1.15·Φ`` (Φ in billions):
+the per-token cost is host-side dispatch of ~700 acnnl ops (≈12.5 µs each), not HBM traffic.
+Plain kernel capture already gives 0.92 µs/op (13.6×), so collapsing a whole step into one
+NPU Graph replay is the only way to make speculative decoding profitable on this device.
 
-The CUDA path uses ``torch.compile(mode="reduce-overhead")``; that backend does not exist on
-Ascend, so here we capture each fixed ``(1, S)`` step with ``torch.npu.NPUGraph`` and replay
-it.  The public API mirrors ``StaticModelStepper`` exactly (``cache_len``, ``reset``,
-``rollback_to``, ``forward``, ``register_compiled_shape``, ``_compiled_fns``) so
-``SpeculativeDecoder`` / ``VanillaDecoder`` / ``SmallModelDrafter`` work unchanged.
+Why it needs a hand-written step instead of ``model(...)``
+--------------------------------------------------------
+Capturing ``Qwen2ForCausalLM.forward`` fails on CANN 8.3.RC1 / torch_npu 2.6. Bisecting the
+forward (``experiments/graph_bisect.py``, ``experiments/graph_trace.py``) shows that
+``embed_tokens``, ``norm``, ``mlp``, attention with a ``StaticCache`` (including its
+``index_copy_`` write) and ``lm_head`` all capture fine; the offender is
+``create_causal_mask`` inside ``Qwen2Model.forward``, which materialises a CPU tensor and
+moves it to the device (host→device memcpy inside the capture region → ACL ``aclrtMemcpy
+107030`` / ``107027``).
+
+:meth:`NpuGraphStepper._step` therefore runs ``embed → layers → norm → lm_head`` directly with
+a **pre-built static 4-D attention mask**. The mask and the ``cache_position`` buffer are
+refreshed *outside* the graph each step (a few slice writes), while the graph reads whatever
+is in those fixed-address buffers at replay time — that is what keeps ``cache_position``
+dynamic, so one captured graph serves every decode position.
+
+The ``(L-1)`` rollback stays O(1): only the int cursor moves; stale KV slots are masked out by
+the refreshed mask and overwritten on the next pass. Public API mirrors ``StaticModelStepper``
+(``cache_len`` / ``reset`` / ``rollback_to`` / ``forward`` / ``register_compiled_shape`` /
+``_compiled_fns``) so ``SpeculativeDecoder`` / ``VanillaDecoder`` / ``SmallModelDrafter`` work
+unchanged.
 """
 
 from __future__ import annotations
@@ -43,6 +58,7 @@ class NpuGraphStepper:
         self.max_cache_len = max_cache_len
         self.model_dtype = next(model.parameters()).dtype
         self._warmup_iters = warmup_iters
+        self._min_value = torch.finfo(self.model_dtype).min
 
         self.cache = StaticCache(
             config=model.config,
@@ -53,20 +69,24 @@ class NpuGraphStepper:
         )
         self.cache_len: int = 0
 
-        # Materialize lazy StaticCache layer buffers once so data_ptr stays permanent across reset().
+        # Materialise lazy StaticCache buffers once so data_ptr stays permanent across reset().
         with torch.inference_mode():
-            dummy_in = torch.zeros((1, 1), dtype=torch.long, device=device)
-            dummy_pos = torch.zeros((1,), dtype=torch.long, device=device)
-            _ = self.model(
-                input_ids=dummy_in,
-                past_key_values=self.cache,
-                cache_position=dummy_pos,
-                use_cache=True,
+            self.cache.reset()
+            _ = self._step(
+                torch.zeros((1, 1), dtype=torch.long, device=device),
+                torch.zeros((1,), dtype=torch.long, device=device),
+                self._make_mask(1, 0),
             )
             self.cache.reset()
 
         self._static_in: dict[int, torch.Tensor] = {}
         self._static_pos: dict[int, torch.Tensor] = {}
+        self._static_mask: dict[int, torch.Tensor] = {}
+        self._mask_rows: dict[int, torch.Tensor] = {}
+        self._mask_cols: dict[int, torch.Tensor] = {}
+        # 0-dim scalars reused by the vectorised mask refresh (avoid per-step allocations)
+        self._zero = torch.zeros((), dtype=self.model_dtype, device=device)
+        self._min = torch.full((), self._min_value, dtype=self.model_dtype, device=device)
         self._graphs: dict[int, torch.npu.NPUGraph] = {}
         self._graph_logits: dict[int, torch.Tensor] = {}
         # Same attribute name as StaticModelStepper: drafters.py checks `1 in _compiled_fns`.
@@ -75,6 +95,44 @@ class NpuGraphStepper:
         if enable_compile:
             for shape_s in sorted({int(s) for s in compile_shapes if int(s) > 0}):
                 self.register_compiled_shape(shape_s)
+
+    # ------------------------------------------------------------------ internals
+    def _make_mask(self, seq_len: int, start: int) -> torch.Tensor:
+        """Build ``(1, 1, S, max_cache_len)`` causal mask valid for cache positions ``start..start+S-1``."""
+        mask = torch.full(
+            (1, 1, seq_len, self.max_cache_len), self._min_value, dtype=self.model_dtype, device=self.device
+        )
+        for i in range(seq_len):
+            mask[0, 0, i, : start + i + 1] = 0.0
+        return mask
+
+    def _refresh_mask(self, seq_len: int, start: int) -> None:
+        """Rewrite the static mask buffer in place with 3 kernels (was 2*S slice launches).
+
+        Row ``i`` of the ``(1, 1, S, max_cache_len)`` mask keeps columns ``j <= start+i`` and
+        masks the rest, i.e. exactly the causal window for cache positions ``start..start+S-1``.
+        """
+        mask = self._static_mask[seq_len]
+        valid = self._mask_cols[seq_len] <= (self._mask_rows[seq_len] + start)
+        mask[0, 0].copy_(torch.where(valid, self._zero, self._min))
+
+    def _step(self, input_ids: torch.Tensor, cache_position: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
+        """One prefill/verify pass: embed -> layers -> norm -> lm_head (no causal-mask construction)."""
+        model = self.model
+        hidden = model.model.embed_tokens(input_ids)
+        position_embeddings = model.model.rotary_emb(hidden, cache_position.unsqueeze(0))
+        for layer in model.model.layers:
+            out = layer(
+                hidden_states=hidden,
+                attention_mask=mask,
+                position_ids=None,
+                past_key_values=self.cache,
+                use_cache=True,
+                cache_position=cache_position,
+                position_embeddings=position_embeddings,
+            )
+            hidden = out[0] if isinstance(out, tuple) else out
+        return model.lm_head(model.model.norm(hidden))
 
     # ------------------------------------------------------------------ capture
     def register_compiled_shape(self, seq_len: int) -> None:
@@ -85,54 +143,46 @@ class NpuGraphStepper:
 
         static_in = torch.zeros((1, seq_len), dtype=torch.long, device=self.device)
         static_pos = torch.zeros((seq_len,), dtype=torch.long, device=self.device)
+        static_mask = self._make_mask(seq_len, 0)
+        self._mask_rows[seq_len] = torch.arange(seq_len, dtype=torch.long, device=self.device).unsqueeze(1)
+        self._mask_cols[seq_len] = torch.arange(
+            self.max_cache_len, dtype=torch.long, device=self.device
+        ).unsqueeze(0)
 
-        model_ref, cache_ref = self.model, self.cache
-
-        def _step(inp: torch.Tensor, pos: torch.Tensor) -> torch.Tensor:
-            out = model_ref(
-                input_ids=inp,
-                past_key_values=cache_ref,
-                cache_position=pos,
-                use_cache=True,
-            )
-            return out.logits
-
-        # Warm up on the *current* stream: a detached side stream would still be alive at
+        # Warm up on the current stream; a detached side stream would still be alive at
         # capture_end and ACL rejects it ("capture model contains a stream that was not joined").
         with torch.inference_mode():
             for _ in range(self._warmup_iters):
-                _ = _step(static_in, static_pos)
+                self.cache.reset()
+                _ = self._step(static_in, static_pos, static_mask)
         torch.npu.synchronize()
 
-        # NOTE: on CANN 8.3.RC1 + torch_npu 2.6 a HuggingFace forward is *not* capturable:
-        # ACL rejects the capture with 107025 ("capture model contains a stream that was not
-        # joined") and, with the cache removed, 107027
-        # ("AclrtSynchronizeStreamWithTimeout(copy_stream)") -- the forward issues a host->device
-        # copy on torch_npu's copy_stream, and Ascend forbids capturing an unjoined cross-stream
-        # copy. Capture of plain kernels does work (see NPU_PORT.md §2). The strict/relaxed and
-        # explicit-stream variants were all tried; keep one clear failure instead of three.
         graph = torch.npu.NPUGraph()
         try:
+            with torch.inference_mode():
+                self.cache.reset()
             with torch.inference_mode(), torch.npu.graph(graph):
-                logits = _step(static_in, static_pos)
+                logits = self._step(static_in, static_pos, static_mask)
         except RuntimeError as exc:
             raise RuntimeError(
-                "NPU graph capture of the HF forward is unsupported by this CANN/torch_npu pair "
-                f"(shape=(1,{seq_len})). See NPU_PORT.md §7 for the ACL error chain and workarounds."
+                f"NPU graph capture failed for shape (1,{seq_len}). See NPU_PORT.md §7: the "
+                "hand-written step is required because create_causal_mask is not capturable."
             ) from exc
         torch.npu.synchronize()
 
         self._static_in[seq_len] = static_in
         self._static_pos[seq_len] = static_pos
+        self._static_mask[seq_len] = static_mask
         self._graphs[seq_len] = graph
         self._graph_logits[seq_len] = logits
         self._compiled_fns[seq_len] = True
-        self.cache.reset()
-        self.cache_len = 0
+        self.reset()
 
     # ------------------------------------------------------------------ state
     def reset(self) -> None:
-        self.cache.reset()
+        # The cache buffers are created under inference_mode, so they may only be mutated there.
+        with torch.inference_mode():
+            self.cache.reset()
         self.cache_len = 0
 
     def rollback_to(self, prefix_len: int) -> None:
@@ -151,23 +201,18 @@ class NpuGraphStepper:
                 f"Sequence length ({self.cache_len + seq_len}) exceeds max_cache_len ({self.max_cache_len})."
             )
 
-        cache_pos = torch.arange(
-            self.cache_len, self.cache_len + seq_len, dtype=torch.long, device=self.device
-        )
+        start = self.cache_len
+        cache_pos = torch.arange(start, start + seq_len, dtype=torch.long, device=self.device)
         self.cache_len += seq_len
 
         graph = self._graphs.get(seq_len)
         if graph is not None:
             self._static_in[seq_len].copy_(input_ids_2d)
             self._static_pos[seq_len].copy_(cache_pos)
+            self._refresh_mask(seq_len, start)
             graph.replay()
             # Static tensors are overwritten by the next replay, so hand the caller a private copy.
             return self._graph_logits[seq_len][0].clone()
 
-        outputs = self.model(
-            input_ids=input_ids_2d,
-            past_key_values=self.cache,
-            cache_position=cache_pos,
-            use_cache=True,
-        )
-        return outputs.logits[0]
+        mask = self._make_mask(seq_len, start)
+        return self._step(input_ids_2d, cache_pos, mask)[0]
