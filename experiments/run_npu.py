@@ -196,11 +196,14 @@ def main() -> None:
     if args.graph:
         from specdec.npu_runner import NpuGraphStepper
 
+        # Capture every verify width the decoder can ask for: boundary clipping makes
+        # step_k = min(k, remaining-1) shrink near EOS/max_new_tokens, and a missing shape would
+        # silently fall back to the (much slower) eager hand-written step.
         shapes = {1}
         for c in args.configs.split(","):
             parts = c.split(":")
             if parts[0] in ("lookup", "small") and len(parts) > 1:
-                shapes.add(int(parts[1]) + 1)
+                shapes.update(range(1, int(parts[1]) + 2))
         stepper = NpuGraphStepper(
             target, device=dev, max_cache_len=args.max_cache_len, enable_compile=True, compile_shapes=tuple(sorted(shapes))
         )
