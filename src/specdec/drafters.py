@@ -64,10 +64,16 @@ class SmallModelDrafter(BaseDrafter):
         use_static_cache: bool = False,
         compile_model: bool = False,
         max_cache_len: int = 2048,
+        stepper: Any | None = None,
     ) -> None:
         self.draft_model = draft_model
         self.device = device or next(draft_model.parameters()).device
-        if use_static_cache or compile_model:
+        if stepper is not None:
+            # Accept an externally constructed stepper (e.g. StaticModelStepper on CUDA or
+            # NpuGraphStepper on Ascend) so target and drafter can be built symmetrically.
+            self.stepper = stepper
+            self.cache = None
+        elif use_static_cache or compile_model:
             self.stepper: StaticModelStepper | None = StaticModelStepper(
                 model=draft_model,
                 device=self.device,
