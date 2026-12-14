@@ -201,52 +201,140 @@ def plot_kl_convergence(kl_data: dict, fig_dir: Path) -> None:
     plt.close(fig)
 
 
-def plot_eager_vs_cudagraph(eager_q3: dict, compiled_q3: dict, fig_dir: Path) -> None:
-    """Fig 5: Systems diagnosis — Eager DynamicCache (CPU-dispatch bound) vs StaticCache + CUDA Graph."""
-    methods = [
-        ("vanilla", "Vanilla\nQwen3-8B"),
-        ("prompt_lookup_k5", "Prompt Lookup\n(0B, K=5)"),
-        ("qwen3_0.6b_k5", "Qwen3-0.6B\n(28L, K=5)"),
-        ("qwen3_1.7b_k5", "Qwen3-1.7B\n(28L, K=5)"),
+def plot_eager_vs_cudagraph(eager_q3: dict, compiled_q3: dict, fig_dir: Path, results_dir: Path | None = None) -> None:
+    """Fig 5 (Report Fig 4): 3-panel dual-platform host-dispatch diagnosis & cross-platform speedup parity."""
+    rdir = results_dir or fig_dir.parent
+    npu_base_p = rdir / "npu_qwen25_7b_full30_baseline.json"
+    npu_tq2_p = rdir / "npu_qwen25_7b_full30_tq2.json"
+    npu_g_all_p = rdir / "npu_qwen25_7b_graph_allshapes.json"
+    npu_g_640_p = rdir / "npu_qwen25_7b_graph_640.json"
+    comp_p = rdir / "compiled_cuda_graph_benchmark.json"
+
+    has_npu = all(p.exists() for p in (npu_base_p, npu_tq2_p, npu_g_all_p, npu_g_640_p, comp_p))
+    if not has_npu:
+        # Fallback 2-panel H200 plot
+        methods = [
+            ("vanilla", "Vanilla\nQwen3-8B"),
+            ("prompt_lookup_k5", "Lookup\n(0B)"),
+            ("qwen3_0.6b_k5", "0.6B\n(28L)"),
+            ("qwen3_1.7b_k5", "1.7B\n(28L)"),
+        ]
+        x = np.arange(len(methods))
+        width = 0.34
+        fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.2, 3.6))
+        e_tps = [eager_q3[m]["overall"]["aggregate_tokens_per_sec"] for m, _ in methods]
+        c_tps = [compiled_q3[m]["overall"]["aggregate_tokens_per_sec"] for m, _ in methods]
+        ax1.bar(x - width / 2, e_tps, width, label="Eager DynamicCache", color="#adb5bd")
+        ax1.bar(x + width / 2, c_tps, width, label="StaticCache + CUDA Graph", color="#0f766e")
+        ax1.set_xticks(x)
+        ax1.set_xticklabels([lbl for _, lbl in methods])
+        ax1.set_title("(a) Absolute Throughput on NVIDIA H200")
+        ax1.legend(frameon=True, loc="upper left")
+        fig.tight_layout()
+        for ext in ("pdf", "png"):
+            fig.savefig(fig_dir / f"fig5_eager_vs_cudagraph.{ext}", bbox_inches="tight")
+        plt.close(fig)
+        return
+
+    nb = json.loads(npu_base_p.read_text(encoding="utf-8"))["qwen25_7b_npu_baseline"]
+    nt = json.loads(npu_tq2_p.read_text(encoding="utf-8"))["qwen25_7b_npu_tq2"]
+    nga = json.loads(npu_g_all_p.read_text(encoding="utf-8"))["qwen25_7b_instruct_npu"]
+    ng6 = json.loads(npu_g_640_p.read_text(encoding="utf-8"))["qwen25_7b_instruct_npu"]
+    q25_cuda = json.loads(comp_p.read_text(encoding="utf-8"))["qwen25_7b_compiled_greedy"]
+
+    fig, (ax1, ax2, ax3) = plt.subplots(1, 3, figsize=(13.2, 3.25))
+
+    # Panel (a): NVIDIA H200 (Qwen3-8B) Eager vs CUDA Graph
+    m_h200 = [
+        ("vanilla", "Vanilla"),
+        ("prompt_lookup_k5", "Lookup"),
+        ("qwen3_0.6b_k5", "0.6B"),
+        ("qwen3_1.7b_k5", "1.7B"),
     ]
-    x = np.arange(len(methods))
-    width = 0.34
-
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.2, 3.8))
-
-    e_tps = [eager_q3[m]["overall"]["aggregate_tokens_per_sec"] for m, _ in methods]
-    c_tps = [compiled_q3[m]["overall"]["aggregate_tokens_per_sec"] for m, _ in methods]
-    e_sp = [eager_q3[m]["overall"]["speedup_vs_vanilla"] for m, _ in methods]
-    c_sp = [compiled_q3[m]["overall"]["speedup_vs_vanilla"] for m, _ in methods]
-
-    b1 = ax1.bar(x - width / 2, e_tps, width, label="Eager DynamicCache (CPU-Dispatch Bound)", color="#adb5bd")
-    b2 = ax1.bar(x + width / 2, c_tps, width, label="O(1) StaticCache + CUDA Graph (HBM3e Bound)", color="#0f766e")
-    for bar, val in zip(b1, e_tps):
-        ax1.text(bar.get_x() + bar.get_width() / 2, bar.get_height() + 4, f"{val:.0f}", ha="center", fontsize=7.6)
-    for bar, val in zip(b2, c_tps):
-        ax1.text(bar.get_x() + bar.get_width() / 2, bar.get_height() + 4, f"{val:.0f}", ha="center", fontsize=7.6, fontweight="bold")
-
-    ax1.set_xticks(x)
-    ax1.set_xticklabels([lbl for _, lbl in methods])
+    x1 = np.arange(len(m_h200))
+    w1 = 0.35
+    e_tps = [eager_q3[m]["overall"]["aggregate_tokens_per_sec"] for m, _ in m_h200]
+    c_tps = [compiled_q3[m]["overall"]["aggregate_tokens_per_sec"] for m, _ in m_h200]
+    b1 = ax1.bar(x1 - w1 / 2, e_tps, w1, label="Eager DynamicCache", color="#adb5bd", edgecolor="white")
+    b2 = ax1.bar(x1 + w1 / 2, c_tps, w1, label="Static + CUDA Graph", color="#0f766e", edgecolor="white")
+    for b, v in zip(b1, e_tps):
+        ax1.text(b.get_x() + b.get_width() / 2, b.get_height() + 3, f"{v:.0f}", ha="center", fontsize=6.8)
+    for b, v in zip(b2, c_tps):
+        ax1.text(b.get_x() + b.get_width() / 2, b.get_height() + 3, f"{v:.0f}", ha="center", fontsize=6.8, fontweight="bold")
+    ax1.set_xticks(x1)
+    ax1.set_xticklabels([lbl for _, lbl in m_h200])
     ax1.set_ylabel("Throughput (tokens/s)")
-    ax1.set_title("(a) Absolute Throughput on NVIDIA L20X")
-    ax1.set_ylim(0, max(c_tps) * 1.35)
-    ax1.legend(frameon=True, loc="upper left")
+    ax1.set_title("(a) H200: Eager vs. CUDA Graph")
+    ax1.set_ylim(0, 198)
+    ax1.legend(frameon=True, loc="upper left", fontsize=7.4)
 
-    b3 = ax2.bar(x - width / 2, e_sp, width, label="Relative to Eager Vanilla", color="#adb5bd")
-    b4 = ax2.bar(x + width / 2, c_sp, width, label="Relative to Compiled Vanilla", color="#0f766e")
-    for bar, val in zip(b3, e_sp):
-        ax2.text(bar.get_x() + bar.get_width() / 2, bar.get_height() + 0.03, f"{val:.2f}×", ha="center", fontsize=7.4)
-    for bar, val in zip(b4, c_sp):
-        ax2.text(bar.get_x() + bar.get_width() / 2, bar.get_height() + 0.03, f"{val:.2f}×", ha="center", fontsize=7.4, fontweight="bold")
+    # Panel (b): Ascend 910B2 (Qwen2.5-7B) Stock Eager -> TASK_QUEUE=2 -> NPU Graph
+    x2 = np.arange(3)
+    w2 = 0.25
+    npu_e = [
+        nb["vanilla"]["overall"]["aggregate_tokens_per_sec"],
+        nb["prompt_lookup_k5"]["overall"]["aggregate_tokens_per_sec"],
+        nb["small_lm_k5"]["overall"]["aggregate_tokens_per_sec"],
+    ]
+    npu_t = [
+        nt["vanilla"]["overall"]["aggregate_tokens_per_sec"],
+        nt["prompt_lookup_k10_ng6"]["overall"]["aggregate_tokens_per_sec"],
+        nt["small_lm_k2"]["overall"]["aggregate_tokens_per_sec"],
+    ]
+    npu_g = [
+        ng6["vanilla"]["overall"]["aggregate_tokens_per_sec"],
+        ng6["prompt_lookup_k16_ng6"]["overall"]["aggregate_tokens_per_sec"],
+        nga["small_lm_k5"]["overall"]["aggregate_tokens_per_sec"],
+    ]
+    nb1 = ax2.bar(x2 - w2, npu_e, w2, label="Stock Eager", color="#adb5bd", edgecolor="white")
+    nb2 = ax2.bar(x2, npu_t, w2, label="Eager + TQ=2", color="#f4a261", edgecolor="white")
+    nb3 = ax2.bar(x2 + w2, npu_g, w2, label="Static + NPU Graph", color="#1d4ed8", edgecolor="white")
+    for bars, vals, bold in [(nb1, npu_e, False), (nb2, npu_t, False), (nb3, npu_g, True)]:
+        for b, v in zip(bars, vals):
+            ax2.text(
+                b.get_x() + b.get_width() / 2,
+                b.get_height() + 1.4,
+                f"{v:.1f}",
+                ha="center",
+                fontsize=6.4,
+                fontweight="bold" if bold else "normal",
+            )
+    ax2.set_xticks(x2)
+    ax2.set_xticklabels(["Vanilla", "Lookup", "0.5B Draft"])
+    ax2.set_ylabel("Throughput (tokens/s)")
+    ax2.set_title("(b) Ascend 910B2: Graph Rescue")
+    ax2.set_ylim(0, 86)
+    ax2.legend(frameon=True, loc="upper left", fontsize=7.4)
 
-    ax2.axhline(1.0, color="#495057", linestyle=":", linewidth=1.0)
-    ax2.set_xticks(x)
-    ax2.set_xticklabels([lbl for _, lbl in methods])
-    ax2.set_ylabel("Apples-to-Apples Speedup vs. Vanilla (×)")
-    ax2.set_title("(b) Relative Speedup: Resolving Draft CPU Overhead")
-    ax2.set_ylim(0, 1.85)
-    ax2.legend(frameon=True, loc="upper left")
+    # Panel (c): Cross-Platform Relative Speedup Parity (Qwen2.5-7B: H200 vs Ascend 910B2)
+    cats = ["Lookup\n(Mean)", "0.5B\n(Mean)", "Lookup\n(Code)", "0.5B\n(Code)"]
+    h200_sp = [
+        q25_cuda["prompt_lookup_k5"]["overall"]["mean_prompt_speedup"],
+        q25_cuda["qwen25_0.5b_k5"]["overall"]["mean_prompt_speedup"],
+        q25_cuda["prompt_lookup_k5"]["by_domain"]["code"]["speedup_vs_vanilla"],
+        q25_cuda["qwen25_0.5b_k5"]["by_domain"]["code"]["speedup_vs_vanilla"],
+    ]
+    asc_sp = [
+        ng6["prompt_lookup_k16_ng6"]["overall"]["mean_prompt_speedup"],
+        nga["small_lm_k5"]["overall"]["mean_prompt_speedup"],
+        ng6["prompt_lookup_k16_ng6"]["by_domain"]["code"]["speedup_vs_vanilla"],
+        nga["small_lm_k5"]["by_domain"]["code"]["speedup_vs_vanilla"],
+    ]
+    x3 = np.arange(len(cats))
+    w3 = 0.34
+    cb1 = ax3.bar(x3 - w3 / 2, h200_sp, w3, label="H200 (CUDA Graph)", color="#0f766e", edgecolor="white")
+    cb2 = ax3.bar(x3 + w3 / 2, asc_sp, w3, label="910B2 (NPU Graph)", color="#1d4ed8", edgecolor="white")
+    for b, v in zip(cb1, h200_sp):
+        ax3.text(b.get_x() + b.get_width() / 2, b.get_height() + 0.03, f"{v:.2f}×", ha="center", fontsize=6.4, fontweight="bold")
+    for b, v in zip(cb2, asc_sp):
+        ax3.text(b.get_x() + b.get_width() / 2, b.get_height() + 0.03, f"{v:.2f}×", ha="center", fontsize=6.4, fontweight="bold")
+    ax3.axhline(1.0, color="#495057", linestyle=":", linewidth=1.0)
+    ax3.set_xticks(x3)
+    ax3.set_xticklabels(cats)
+    ax3.set_ylabel("Speedup vs. Vanilla (×)")
+    ax3.set_title("(c) Cross-Platform Speedup Parity")
+    ax3.set_ylim(0, 2.15)
+    ax3.legend(frameon=True, loc="upper right", fontsize=7.2)
 
     fig.tight_layout()
     for ext in ("pdf", "png"):
@@ -446,7 +534,12 @@ def main() -> None:
         e_src = eager_path if eager_path.exists() else fallback_main
         if e_src.exists():
             eager_data = json.loads(e_src.read_text(encoding="utf-8"))
-            plot_eager_vs_cudagraph(eager_data["qwen3_8b_greedy"], comp["qwen3_8b_compiled_greedy"], fig_dir)
+            plot_eager_vs_cudagraph(
+                eager_data["qwen3_8b_greedy"],
+                comp["qwen3_8b_compiled_greedy"],
+                fig_dir,
+                results_dir=args.results_dir,
+            )
     elif fallback_main.exists():
         mt = json.loads(fallback_main.read_text(encoding="utf-8"))
         plot_domain_speedup(mt["qwen3_8b_greedy"], fig_dir)

@@ -418,7 +418,7 @@ def build_fig_method_overview() -> str:
 
     c.emit(
         r"\node[font=\hand\tiny, text=inkMuted] at (2.78, 2.50) "
-        r"{$K$ async $(1,1)$ CUDA Graphs $\rightarrow$ tokens $\hat{x}_{L+1:L+K}$ \& $q_1\dots q_K$};"
+        r"{$K$ $(1,1)$ CUDA / NPU Graphs $\rightarrow$ tokens $\hat{x}_{L+1:L+K}$ \& $q_1\dots q_K$};"
     )
 
     # Hand-drawn divider with "OR" badge (well separated from both Path 1 and Path 2)
@@ -517,7 +517,7 @@ def build_fig_method_overview() -> str:
     )
     c.emit(
         r"\node[align=center, font=\hand\tiny, text=inkDark] at (9.08, 2.66) "
-        r"{Single $(1, K+1)$ CUDA Graph\\[0.5pt]conditioned on cached KV $x_{1:L-1}$};"
+        r"{Single $(1, K+1)$ CUDA / NPU Graph\\[0.5pt]conditioned on cached KV $x_{1:L-1}$};"
     )
 
     # Parallel output distributions p_1 .. p_5 emerging from top of Target Trapezoid
@@ -686,11 +686,11 @@ def build_fig_method_overview() -> str:
 def build_fig_kv_architecture() -> str:
     c = RoughTikzCanvas(seed=1337)
 
-    # ==================== TOP HALF (a): GPU KERNEL TIMELINE (y: 4.15 .. 6.65) ====================
-    c.highlighter_swipe(0.10, 6.26, 7.65, h=0.25, color="hlRed", opacity=0.45)
+    # ==================== TOP HALF (a): GPU / NPU KERNEL TIMELINE (y: 4.15 .. 6.65) ====================
+    c.highlighter_swipe(0.10, 6.26, 8.20, h=0.25, color="hlRed", opacity=0.45)
     c.emit(
         r"\node[anchor=west, font=\hand\bfseries\scriptsize, text=inkDark] at (0.12, 6.39) "
-        r"{(a) 1-Round GPU Execution Timeline on L20X (4\,TB/s HBM3e)};"
+        r"{(a) 1-Round Execution Timeline: Host-Dispatch vs.\ Graph Capture};"
     )
 
     # Row 1: Naive Eager DynamicCache Gantt Bar
@@ -722,17 +722,17 @@ def build_fig_kv_architecture() -> str:
         hachure_spacing=0.14, hachure_opacity=0.35, lw=0.78,
     )
     c.emit(
-        f"\\node[font=\\hand\\tiny, text=inkDark] at ({gx + 1.18:.3f}, 5.71) {{Eager Verify (22.3\\,ms)}};"
+        f"\\node[font=\\hand\\tiny, text=inkDark] at ({gx + 1.18:.3f}, 5.71) {{Eager Verify}};"
     )
     c.emit(
         r"\node[anchor=west, font=\hand\tiny, text=redStroke] at (1.88, 5.23) "
-        r"{700+ Python launches \& 56 \texttt{torch.cat}/tok $\Rightarrow T_{\text{draft}}\!\approx\!15.4$\,ms ($c\!=\!0.69,\; 0.76\times$ slower!)};"
+        r"{$\sim$700 host launches/step $\Rightarrow$ H200: $0.76\times$; Ascend 910B2: $0.59\times$ ($c\!\approx\!0.80$)};"
     )
 
-    # Row 2: Proposed StaticCache + CUDA Graph Gantt Bar
+    # Row 2: Proposed StaticCache + CUDA / NPU Graph Gantt Bar
     c.emit(
         r"\node[anchor=east, align=right, font=\hand\bfseries\tiny, text=greenStroke] at (1.76, 4.62) "
-        r"{Ours: $O(1)$\\[-1.5pt]\texttt{Static}+Graph};"
+        r"{Ours: $O(1)$\\[-1.5pt]CUDA/NPU Graph};"
     )
     c.sketchy_box(
         1.88, 4.38, 1.18, 0.48,
@@ -750,14 +750,14 @@ def build_fig_kv_architecture() -> str:
 
     # Double-headed saved wall-clock speedup arrow!
     c.sketchy_arrow(4.56, 4.62, 9.02, 4.62, color="greenStroke", lw=1.00, head_len=0.15, both_ends=True)
-    c.highlighter_swipe(5.15, 4.72, 3.30, h=0.23, color="hlGreen", opacity=0.55)
+    c.highlighter_swipe(4.82, 4.72, 3.96, h=0.23, color="hlGreen", opacity=0.55)
     c.emit(
         r"\node[font=\hand\bfseries\tiny, text=greenStroke] at (6.80, 4.84) "
-        r"{$3.47\times$ Faster! ($123.5$\,tok/s)};"
+        r"{$3.47\times$ H200 / $4.09\times$ 910B2 Rescue!};"
     )
     c.emit(
         r"\node[font=\hand\tiny, text=inkMuted] at (6.80, 4.38) "
-        r"{Zero Python dispatch, zero \texttt{cudaMalloc}};"
+        r"{Bypasses \texttt{create\_causal\_mask}; 3-op static mask};"
     )
 
     # ==================== BOTTOM HALF (b): STATIC KV TAPE & CAUSAL MASK (y: 0.0 .. 3.90) ====================

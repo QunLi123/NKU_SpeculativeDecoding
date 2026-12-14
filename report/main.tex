@@ -35,17 +35,17 @@
 \usepackage{enumitem}
 \usepackage{xcolor}
 
-\setlength{\textfloatsep}{7pt plus 2pt minus 2pt}
-\setlength{\dbltextfloatsep}{7pt plus 2pt minus 2pt}
+\setlength{\textfloatsep}{6pt plus 2pt minus 2pt}
+\setlength{\dbltextfloatsep}{6pt plus 2pt minus 2pt}
 \setlength{\floatsep}{5pt plus 1pt minus 1pt}
 \setlength{\dblfloatsep}{5pt plus 1pt minus 1pt}
-\captionsetup{aboveskip=3pt, belowskip=1pt, font=small}
+\captionsetup{aboveskip=2.5pt, belowskip=1pt, font=small}
 
 \AtBeginDocument{%
-  \setlength{\abovedisplayskip}{5pt plus 1pt minus 1pt}%
-  \setlength{\belowdisplayskip}{5pt plus 1pt minus 1pt}%
-  \setlength{\abovedisplayshortskip}{3pt}%
-  \setlength{\belowdisplayshortskip}{3pt}%
+  \setlength{\abovedisplayskip}{4.5pt plus 1pt minus 1pt}%
+  \setlength{\belowdisplayskip}{4.5pt plus 1pt minus 1pt}%
+  \setlength{\abovedisplayshortskip}{2.5pt}%
+  \setlength{\belowdisplayshortskip}{2.5pt}%
 }
 
 \graphicspath{{./}{../results/figures/}}
@@ -56,8 +56,8 @@
 
 \setlength\titlebox{4.05cm}
 
-\title{Lossless Speculative Decoding for Autoregressive LLMs:\\[0.5mm]
-Mathematical Verification, Zero-Copy KV-Cache Engine, and Systems Evaluation}
+\title{Lossless Speculative Decoding Across CUDA and Ascend Accelerators:\\[0.5mm]
+Mathematical Verification, Zero-Copy Graph Steppers, and Systems Evaluation}
 
 \author{
   Zou Bowen (邹博闻) \and Cui Di (崔迪) \\
@@ -70,74 +70,72 @@ Mathematical Verification, Zero-Copy KV-Cache Engine, and Systems Evaluation}
 \maketitle
 
 \begin{abstract}
-Autoregressive decoding in Large Language Models (LLMs) generates tokens sequentially, falling deep inside the memory-bandwidth-bound regime at single-stream serving ($\text{batch size}=1$). \emph{Speculative decoding} mitigates this bottleneck by pairing a fast drafter proposing $K$ candidate tokens with one parallel target verification pass, guaranteeing an output distribution mathematically identical to standard decoding. In this demonstration project, we design, implement \emph{from scratch} in PyTorch (without invoking generation APIs such as \texttt{vLLM} or HuggingFace \texttt{model.generate}), and evaluate a modular speculative decoding engine and interactive streaming web system. Our engine introduces: (i) a unified $(L-1)$ KV-cache prefix invariant supporting dynamic cropping and an $O(1)$-rollback pre-allocated \texttt{StaticCache} with fixed-shape CUDA Graphs; (ii) a GPU-pipelined small-LM drafter with padded-vocabulary alignment alongside a zero-parameter $N$-gram Prompt Lookup drafter unified under Dirac point-mass rejection sampling; and (iii) a dual-tier losslessness audit. Across 30 prompts spanning Open Writing, Code Refactoring, and Document Summarization on an NVIDIA L20X (140\,GiB HBM3e) GPU over \texttt{Qwen3-8B} and \texttt{Qwen2.5-7B-Instruct}, compilation elevates baseline throughput by $2.48\times$ and delivers up to $2.05\times$ mean wall-clock speedup ($260.9$\,tok/s) on summarization and $1.75\times$ ($223.9$\,tok/s) on code refactoring via Prompt Lookup, plus $1.20\times$--$1.28\times$ speedups ($4.08$--$4.91$ tok/pass) via small-LM drafting, at $100.0\%$ IEEE-754 FP32 greedy parity and $2.28\times 10^{-4}$ Monte Carlo KL divergence.
+Autoregressive decoding in Large Language Models (LLMs) generates tokens sequentially, falling deep inside the memory-bandwidth and host-dispatch bound regimes at single-stream serving ($\text{batch size}=1$). \emph{Speculative decoding} mitigates this bottleneck by pairing a fast drafter proposing $K$ candidate tokens with one parallel target verification pass, preserving an output distribution mathematically identical to standard decoding. In this demonstration project, we design, implement \emph{from scratch} in PyTorch ($1{,}659$ lines in \texttt{src/specdec/}, without invoking \texttt{vLLM} or HuggingFace \texttt{model.generate}), and evaluate a cross-platform speculative decoding engine and streaming web system across \textbf{NVIDIA H200} (141\,GiB HBM3e) and \textbf{Huawei Ascend 910B2} (64\,GB HBM2e, CANN~8.3). Our engine introduces: (i) an $(L-1)$ KV-cache prefix invariant with $O(1)$ cursor-rollback steppers compiled via fixed-shape CUDA Graphs (\texttt{StaticModelStepper}) and a mask-bypassing hand-written Ascend \texttt{NPUGraph} runner (\texttt{NpuGraphStepper}); (ii) a pipelined small-LM drafter with padded-vocab alignment alongside a zero-parameter $N$-gram Prompt Lookup drafter unified under Dirac point-mass rejection sampling; and (iii) a dual-tier losslessness audit verifying $100.0\%$ strict IEEE-754 FP32 greedy token parity ($12/12$ prompts on both H200 and 910B2) and $2.28\times 10^{-4}$ Monte Carlo KL divergence. Across 30 multi-domain prompts, symmetrical graph capture rescues small-LM drafting from host-dispatch losses on both H200 ($3.47\times$ throughput gain) and Ascend 910B2 ($4.09\times$ gain, flipping $0.59\times$ eager loss to $1.11\times$ mean speedup, and $1.51\times$ in FP32), while Prompt Lookup reaches $260.9$\,tok/s ($2.05\times$ mean speedup) on H200 summarization and $67.2$\,tok/s ($1.55\times$ mean speedup) on Ascend 910B2---matching relative speedups within $2\%$--$6\%$ across a $2.8\times$ HBM bandwidth gap.
 \end{abstract}
 
 \section{Introduction}
-Modern autoregressive Large Language Models (LLMs) such as Qwen2.5 \citep{qwen25} and Qwen3 \citep{qwen3} achieve strong capabilities across writing, coding, and document synthesis, yet suffer from sequential inference latency. Producing $T$ tokens requires $T$ serial forward passes of target model $p$. Under the Roofline model \citep{williams2009roofline}, each single-token step performs $\sim 2\Phi$ FLOPs while streaming $2\Phi$ bytes of BF16/FP16 weights from HBM ($\Phi$ parameters), yielding an arithmetic intensity of $\sim 1\,\text{FLOP/byte}$---two orders of magnitude below modern GPU ridge points ($70$--$300\,\text{FLOPs/byte}$). Single-stream latency is thus dictated by memory bandwidth and per-layer kernel launch overhead rather than peak Tensor Core compute.
+Modern autoregressive Large Language Models (LLMs) such as Qwen2.5 \citep{qwen25} and Qwen3 \citep{qwen3} deliver strong capabilities across writing, software engineering, and document synthesis, yet incur high sequential decoding latency. Producing $T$ tokens requires $T$ serial forward passes of target model $p$. Under the Roofline model \citep{williams2009roofline}, each single-token step performs $\sim 2\Phi$ FLOPs while streaming $2\Phi$ bytes of BF16/FP16 weights from HBM ($\Phi$ parameters), yielding an arithmetic intensity of $\sim 1\,\text{FLOP/byte}$---two orders of magnitude below modern accelerator ridge points ($70$--$300\,\text{FLOPs/byte}$). Single-stream latency is thus governed by HBM bandwidth and host-side operator launch overhead rather than peak matrix compute.
 
 \begin{figure*}[t]
     \centering
-    \includegraphics[width=0.96\textwidth]{fig_method_overview.pdf}
-    \caption{Overview of our self-implemented speculative decoding engine: (a) under the $(L-1)$ KV-cache prefix invariant ($x_{1:L-1}$ frozen, anchor $x_L$ unfed), either a GPU-pipelined small draft LM ($K$ async $(1,1)$ CUDA Graphs) or a zero-parameter $N$-gram Prompt Lookup drafter (Dirac point-mass $q_i(v)=\mathbb{I}[v=d_i]$) proposes $K$ candidates; (b) one parallel $(1, K+1)$ target pass yields $[p_1,\dots,p_{K+1}]$ simultaneously; (c) rejected tokens resample from the residual $\max(0, p-q)$ (or emit a free bonus token if all $K$ match), followed by $O(1)$ cursor rewind and live SSE streaming.}
+    \includegraphics[width=0.95\textwidth]{fig_method_overview.pdf}
+    \caption{Overview of our self-implemented cross-platform speculative decoding engine: (a) under the $(L-1)$ KV-cache prefix invariant ($x_{1:L-1}$ frozen, anchor $x_L$ unfed), either a small draft LM ($K$ $(1,1)$ CUDA/NPU Graphs) or a zero-parameter $N$-gram Prompt Lookup drafter (Dirac point-mass $q_i(v)=\mathbb{I}[v=d_i]$) proposes $K$ candidates; (b) one parallel $(1, K+1)$ target pass yields $[p_1,\dots,p_{K+1}]$ simultaneously; (c) rejected tokens resample from residual $\max(0, p-q)$ (or emit a free bonus token if all $K$ match), followed by $O(1)$ cursor rewind and live SSE streaming.}
     \label{fig:method_overview}
 \end{figure*}
 
-\emph{Speculative decoding} \citep{stern2018blockwise, leviathan2023fast, chen2023accelerating} exploits this asymmetry: evaluating a target LLM on $K+1$ tokens in parallel costs nearly the same weight-transfer time as a single token. Using a fast drafter $q$ to propose $K$ candidates and verifying all $K$ proposals in one parallel target pass via modified rejection sampling advances generation by $1$ to $K+1$ tokens per pass \emph{without altering the target output distribution}.
+\emph{Speculative decoding} \citep{stern2018blockwise, leviathan2023fast, chen2023accelerating} exploits this asymmetry: evaluating a target LLM on $K+1$ tokens in parallel costs nearly the same as a single token while execution is host-dispatch bound---and even after graph capture eliminates dispatch, incurs only a one-time $\sim 21\%$ GEMV-to-GEMM transition at width $S \ge 2$ before staying nearly flat across $S \in [2, K+1]$. Proposing $K$ draft tokens via $q$ and verifying all $K$ proposals in one parallel target pass advances generation by $1$ to $K+1$ tokens per pass \emph{without altering the target output distribution}.
 
-Building a genuinely faster engine from scratch exposes three critical pitfalls:
-\begin{enumerate}[leftmargin=12pt, nosep, topsep=2pt]
+Building a genuinely faster cross-platform engine from scratch exposes three critical pitfalls:
+\begin{enumerate}[leftmargin=12pt, nosep, topsep=1.5pt]
     \item \textbf{Losslessness Pitfalls:} Naive resampling from $p(x)$ upon rejection silently biases outputs, while deterministic $N$-gram drafters \citep{saxena2023prompt} are typically restricted to greedy mode due to lacking parametric logits.
-    \item \textbf{KV-Cache \& CPU-Dispatch Overhead:} Recomputing prefixes destroys speedup, whereas eager PyTorch \texttt{DynamicCache} incurs per-layer \texttt{torch.cat} allocations. On HBM3e GPUs, a 28-layer $0.6\text{B}$ drafter becomes \emph{CPU-dispatch bound}, running slower than baseline despite $>75\%$ step acceptance.
-    \item \textbf{Cross-Model \& Precision Subtlety:} Model pairs exhibit padded output-head mismatches (\texttt{Qwen2.5-0.5B} at $151{,}936$ vs.\ \texttt{7B} at $152{,}064$) and BF16 GEMV-vs.-GEMM non-associativity that complicate greedy parity auditing.
+    \item \textbf{Host-Dispatch \& Graph-Capture Barriers:} Recomputing prefixes destroys speedup, whereas eager PyTorch launches $\sim 700$ operators per step, making 24--28 layer small drafters slower than baseline ($0.76\times$ on H200; $0.59\times$ on Ascend 910B2) despite $>55\%$ acceptance. Moreover, HuggingFace \texttt{Qwen2ForCausalLM.forward} fails native Ascend \texttt{NPUGraph} capture due to CPU-to-device causal mask allocation and multi-stream fused SDPA kernels.
+    \item \textbf{Cross-Model \& Precision Subtlety:} Model pairs exhibit padded output-head mismatches (\texttt{Qwen2.5-0.5B} at $151{,}936$ vs.\ \texttt{7B} at $152{,}064$) and BF16 GEMV-vs.-GEMM 1-ULP non-associativity that complicate parity auditing.
 \end{enumerate}
 
-To address these challenges under the NLP2026 Track~B self-implementation rule, we build a complete speculative engine, verification suite, and streaming demo over raw forward calls (Figure~\ref{fig:method_overview}):
-\begin{itemize}[leftmargin=11pt, nosep, topsep=2pt]
+To address these challenges under the NLP2026 Track~B self-implementation rule, we build a complete speculative engine, dual-platform verification suite, and live streaming web demo (Figure~\ref{fig:method_overview}):
+\begin{itemize}[leftmargin=11pt, nosep, topsep=1.5pt]
     \item \textbf{Unified Lossless Validator:} Exact greedy verification and residual rejection sampling unifying Prompt Lookup as a Dirac point-mass $q=\mathbf{e}_d$ across greedy and stochastic modes.
-    \item \textbf{$(L-1)$ Invariant \& $O(1)$ \texttt{StaticCache} CUDA Graphs:} A proven $(L-1)$ KV-cache invariant and \texttt{StaticModelStepper} compiling fixed-shape CUDA Graphs \citep{ansel2024pytorch2} symmetrically across baseline and speculative decoders.
-    \item \textbf{Systems \& Multi-Domain Evaluation:} Across 30 prompts on NVIDIA L20X over \texttt{Qwen3-8B} and \texttt{Qwen2.5-7B-Instruct}, we resolve the eager dispatch bottleneck ($3.47\times$ gain), verify $100.0\%$ FP32 greedy parity and $2.28\times 10^{-4}$ KL divergence, and map domain/horizon trade-offs.
+    \item \textbf{$(L-1)$ Invariant \& Dual-Platform Graph Steppers:} A proven $(L-1)$ KV-cache invariant backed by $O(1)$ cursor-rollback \texttt{StaticModelStepper} (CUDA Graphs; \citealp{ansel2024pytorch2}) and a hand-written mask-bypassing \texttt{NpuGraphStepper} (Ascend CANN \texttt{NPUGraph} across all verify widths $1..K+1$).
+    \item \textbf{Predictive Cross-Platform Systems Evaluation:} Across 30 prompts on NVIDIA H200 and Huawei Ascend 910B2, we validate our $c$-ratio speedup law predictively---rescuing small-LM drafting on both chips ($3.47\times$ and $4.09\times$ throughput gains), confirming $100.0\%$ strict FP32 parity ($12/12$ on both accelerators) and $2.28\times 10^{-4}$ KL divergence, and showing relative speedups converge within $2\%$--$6\%$.
     \item \textbf{Interactive Streaming Demo:} A zero-CDN FastAPI + SSE web UI streaming dual-pane generation with live token-provenance coloring.
 \end{itemize}
 
 \section{Related Work}
 \paragraph{Draft-Then-Verify Speculative Decoding.}
-\citet{stern2018blockwise} pioneered blockwise parallel decoding for deterministic greedy generation using auxiliary prediction heads. \citet{leviathan2023fast} and \citet{chen2023accelerating} independently generalized this paradigm to stochastic sampling via speculative rejection sampling, proving that pairing an arbitrary smaller draft model $q$ with residual resampling preserves the exact target distribution $p$. Subsequent work improved draft alignment via knowledge distillation (\textsc{DistillSpec}; \citealp{zhou2024distillspec}) and multi-candidate optimal transport or tree verification (\textsc{SpecTr}, \citealp{sun2023spectr}; \textsc{SpecInfer}, \citealp{miao2024specinfer}).
+\citet{stern2018blockwise} introduced blockwise parallel decoding for deterministic greedy generation. \citet{leviathan2023fast} and \citet{chen2023accelerating} generalized this paradigm to stochastic sampling via speculative rejection sampling, proving that residual resampling preserves target distribution $p$ exactly. Follow-up work improved draft alignment via distillation (\textsc{DistillSpec}; \citealp{zhou2024distillspec}) and multi-branch optimal transport or tree verification (\textsc{SpecTr}, \citealp{sun2023spectr}; \textsc{SpecInfer}, \citealp{miao2024specinfer}).
 
 \paragraph{Model-Free \& Self-Drafting Paradigms.}
-Maintaining a separate draft checkpoint adds operational complexity and VRAM overhead, motivating two alternatives. Parameter-efficient self-drafting attaches lightweight prediction heads or feature-level autoregressors to the target backbone (\textsc{Medusa}, \citealp{cai2024medusa}; \textsc{EAGLE}, \citealp{li2024eagle}), or extracts Jacobi-iteration $N$-grams in parallel (\textsc{Lookahead Decoding}; \citealp{fu2024break}). Orthogonally, retrieval-based drafting proposes spans directly from external datastores (\textsc{REST}; \citealp{he2024rest}) or from the input prompt and generated prefix (\emph{Prompt Lookup Decoding}; \citealp{saxena2023prompt}). In this project, we implement and systematically compare both \textbf{Small-LM Drafting} and \textbf{Prompt Lookup Decoding} within a single unified engine, revealing strong task-domain complementarity between parametric generalization and zero-memory context copying.
+To avoid hosting a separate draft checkpoint, self-drafting attaches lightweight heads or feature autoregressors to the target backbone (\textsc{Medusa}, \citealp{cai2024medusa}; \textsc{EAGLE}, \citealp{li2024eagle}) or extracts Jacobi $N$-grams (\textsc{Lookahead}; \citealp{fu2024break}), whereas retrieval drafting copies spans from datastores (\textsc{REST}; \citealp{he2024rest}) or the prompt/prefix (\emph{Prompt Lookup}; \citealp{saxena2023prompt}). Implementing both \textbf{Small-LM Drafting} and \textbf{Prompt Lookup} in one engine lets us contrast parametric generalization against zero-cost context copying across domains and hardware stacks.
 
-\paragraph{LLM Inference Systems \& KV-Cache Management.}
-Efficient autoregressive serving relies on exact KV-cache reuse \citep{kwon2023efficient}, IO-aware attention kernels \citep{dao2022flashattention}, Grouped-Query Attention (GQA; \citealp{ainslie2023gqa}), and Rotary Position Embeddings (RoPE; \citealp{su2024roformer}). As HBM bandwidth scales into multi-terabyte-per-second regimes, Python eager-mode kernel dispatch becomes a primary latency bottleneck, motivating graph capture via PyTorch~2 \texttt{torch.compile} and CUDA Graphs \citep{paszke2019pytorch, ansel2024pytorch2}. Our work explicitly bridges algorithmic speculative decoding with CUDA Graph static KV-cache design.
+\paragraph{LLM Inference Systems \& Graph Capture.}
+Low-latency serving relies on exact KV-cache reuse \citep{kwon2023efficient}, IO-aware attention \citep{dao2022flashattention}, GQA \citep{ainslie2023gqa}, and RoPE \citep{su2024roformer}. When host operator dispatch dominates single-stream latency, graph capture via PyTorch~2 \texttt{torch.compile} CUDA Graphs \citep{paszke2019pytorch, ansel2024pytorch2} or Ascend ACL \texttt{NPUGraph} becomes essential. Our work bridges lossless speculative decoding with cross-architecture static KV-cache graph capture.
 
 \section{Mathematical Formulation}
-Let $\mathcal{V} = \{0, 1, \dots, V-1\}$ denote the vocabulary, $x_{1:L}$ the currently committed token sequence of length $L$, $p(\cdot \mid x_{1:t})$ the target LLM next-token distribution (after temperature scaling and optional top-$k$/top-$p$ filtering), and $q(\cdot \mid x_{1:t})$ the draft distribution.
+Let $\mathcal{V} = \{0, \dots, V-1\}$ denote the vocabulary, $x_{1:L}$ the committed prefix of length $L$, $p(\cdot \mid x_{1:t})$ the target next-token distribution (after temperature and optional top-$k$/top-$p$ filtering), and $q(\cdot \mid x_{1:t})$ the draft distribution.
 
 \subsection{Speculative Verification \& Bonus Token}
-In each round, given prefix $x_{1:L}$, the drafter autoregressively proposes $m \le K$ candidate tokens $\hat{x}_{L+1}, \dots, \hat{x}_{L+m}$, where $\hat{x}_{L+i} \sim q_i(\cdot) \triangleq q(\cdot \mid x_{1:L}, \hat{x}_{L+1:L+i-1})$. A \emph{single} parallel forward pass of the target model over $[x_L, \hat{x}_{L+1}, \dots, \hat{x}_{L+m}]$ conditioned on cached KV states for $x_{1:L-1}$ simultaneously yields all $m+1$ conditional target distributions:
+Given $x_{1:L}$, the drafter proposes $m \le K$ candidates $\hat{x}_{L+1:L+m}$ with $\hat{x}_{L+i} \sim q_i(\cdot) \triangleq q(\cdot \mid x_{1:L}, \hat{x}_{L+1:L+i-1})$. One parallel target forward pass over $[x_L, \hat{x}_{L+1}, \dots, \hat{x}_{L+m}]$ conditioned on cached KV states $x_{1:L-1}$ yields all $m+1$ target distributions:
 \begin{equation}
 p_i(\cdot) \triangleq p(\cdot \mid x_{1:L}, \hat{x}_{L+1:L+i-1}), \quad i \in \{1, \dots, m+1\}.
 \label{eq:parallel_p}
 \end{equation}
-
-\paragraph{Greedy Mode ($T = 0$).}
-When decoding deterministically, $\hat{x}_{L+i}$ is accepted sequentially for $i=1,\dots,m$ if and only if $\hat{x}_{L+i} = \arg\max_{v \in \mathcal{V}} p_i(v)$. At the first mismatch $i^*$, we emit $x_{L+i^*} = \arg\max_v p_{i^*}(v)$ and discard $\hat{x}_{L+i^*+1:L+m}$. Crucially, if all $m$ proposals match, $p_{m+1}$ has already been conditioned on the exact greedy prefix $x_{1:L+m}$, allowing us to emit one additional \emph{bonus token} $x_{L+m+1} = \arg\max_v p_{m+1}(v)$ at zero extra compute. Thus each target pass commits $n+1 \in [1, K+1]$ exact greedy tokens.
+In \textbf{Greedy Mode ($T = 0$)}, $\hat{x}_{L+i}$ is accepted sequentially while $\hat{x}_{L+i} = \arg\max_{v \in \mathcal{V}} p_i(v)$. At the first mismatch $i^*$, we emit $x_{L+i^*} = \arg\max_v p_{i^*}(v)$ and discard $\hat{x}_{L+i^*+1:L+m}$. If all $m$ proposals match, $p_{m+1}$ is conditioned on the exact greedy prefix $x_{1:L+m}$, yielding a free \emph{bonus token} $x_{L+m+1} = \arg\max_v p_{m+1}(v)$ ($n+1 \in [1, K+1]$ tokens/pass).
 
 \subsection{Lossless Speculative Sampling ($T > 0$)}
-For stochastic sampling, each draft token $\hat{x}_{L+i}$ ($i=1,\dots,m$) is accepted with probability
+For stochastic sampling, $\hat{x}_{L+i}$ is accepted with probability
 \begin{equation}
 \alpha_i(\hat{x}_{L+i}) = \min\!\left(1,\; \frac{p_i(\hat{x}_{L+i})}{q_i(\hat{x}_{L+i})}\right),
 \label{eq:accept_prob}
 \end{equation}
-by drawing $u_i \sim \mathrm{Uniform}(0, 1)$ and accepting if $u_i < \alpha_i(\hat{x}_{L+i})$. At the first rejection index $i^*$, we immediately sample a replacement token $x'_{L+i^*} \sim p'_{i^*}(\cdot)$ from the \emph{normalized residual distribution}:
+via $u_i \sim \mathrm{Uniform}(0, 1) < \alpha_i(\hat{x}_{L+i})$. At the first rejection $i^*$, replacement $x'_{L+i^*} \sim p'_{i^*}(\cdot)$ is drawn from the \emph{normalized residual distribution}:
 \begin{equation}
 p'_{i^*}(v) = \frac{\max\!\bigl(0,\; p_{i^*}(v) - q_{i^*}(v)\bigr)}{\sum_{w \in \mathcal{V}} \max\!\bigl(0,\; p_{i^*}(w) - q_{i^*}(w)\bigr)}.
 \label{eq:residual}
 \end{equation}
-If all $m$ draft tokens are accepted, we draw bonus token $x_{L+m+1} \sim p_{m+1}(\cdot)$.
+If all $m$ proposals are accepted, bonus $x_{L+m+1} \sim p_{m+1}(\cdot)$ is drawn.
 
-\paragraph{Proof of Exact Marginal Equivalence.}
-Dropping step index $i$, the total rejection probability is
+\paragraph{Exact Marginal Equivalence \& Point-Mass Lookup.}
+Dropping index $i$, total rejection mass is
 \begin{equation}
 \begin{aligned}
 \mathbb{P}(\text{reject}) &= 1 - \sum_{w \in \mathcal{V}} \min\bigl(q(w), p(w)\bigr) \\
@@ -145,95 +143,75 @@ Dropping step index $i$, the total rejection probability is
 \end{aligned}
 \label{eq:reject_mass}
 \end{equation}
-using $\sum_w p(w) = 1$ and $p(w) - \min(q(w), p(w)) = \max(0, p(w) - q(w))$. Because $\mathbb{P}(\text{reject})$ equals the denominator of Eq.~\eqref{eq:residual}, the marginal probability of emitting any $v \in \mathcal{V}$ is
+matching the denominator of Eq.~\eqref{eq:residual}. Hence for every $v \in \mathcal{V}$,
 \begin{equation}
 \begin{aligned}
 \mathbb{P}(Y = v) &= \min\bigl(q(v), p(v)\bigr) + \max\bigl(0, p(v) - q(v)\bigr) \\
-&= p(v).
+&= p(v),
 \end{aligned}
 \label{eq:lossless_proof}
 \end{equation}
-By induction over $i=1,\dots,m+1$, the multi-token trajectory distribution matches vanilla sampling identically. Conversely, naively resampling from $p(v)$ yields $\min(q(v), p(v)) + \mathbb{P}(\text{reject})\,p(v) \neq p(v)$, biasing toward high-$q$ tokens.
-
-\paragraph{Point-Mass Unification for Prompt Lookup.}
-Deterministic $N$-gram Prompt Lookup proposes token $d_i$ without a neural network. Rather than restricting Prompt Lookup to greedy mode, we formalize it as a degenerate Dirac point-mass distribution $q_i(v) = \mathbb{I}[v = d_i]$. Substituting into Eqs.~\eqref{eq:accept_prob}--\eqref{eq:residual} yields $\alpha_i(d_i) = \min(1, p_i(d_i)/1) = p_i(d_i)$ and closed-form residual
+whereas naive resampling from $p(v)$ yields $\min(q, p) + \mathbb{P}(\text{reject})p(v) \neq p(v)$. To unify deterministic $N$-gram Prompt Lookup ($d_i$) with stochastic sampling, we cast it as a Dirac point-mass $q_i(v) = \mathbb{I}[v = d_i]$, yielding $\alpha_i(d_i) = p_i(d_i)$ and $O(V)$ residual
 \begin{equation}
 p'_i(v) = \frac{p_i(v)\,\mathbb{I}[v \neq d_i]}{1 - p_i(d_i)},
 \label{eq:point_mass_residual}
 \end{equation}
-which runs in $O(V)$ without allocating an $[m, V]$ draft probability matrix and satisfies Eq.~\eqref{eq:lossless_proof} identically: $\mathbb{P}(Y=d_i) = p_i(d_i) + 0 = p_i(d_i)$, and for $v \neq d_i$, $\mathbb{P}(Y=v) = 0 + (1 - p_i(d_i))\frac{p_i(v)}{1-p_i(d_i)} = p_i(v)$.
+satisfying Eq.~\eqref{eq:lossless_proof} identically without allocating $[m, V]$ draft probability tensors.
 
 \subsection{Latency \& Cost-Ratio Speedup Model}
-Under the i.i.d.\ acceptance approximation $\alpha = \mathbb{E}[\alpha_i]$ \citep{leviathan2023fast}, the expected number of committed tokens per verification step of horizon $K$ forms a truncated geometric sum:
+Under i.i.d.\ acceptance $\alpha = \mathbb{E}[\alpha_i]$ \citep{leviathan2023fast}, expected committed tokens per round of horizon $K$ are
 \begin{equation}
 \mathbb{E}[\tau(K, \alpha)] = \sum_{j=0}^{K} \alpha^j = \frac{1 - \alpha^{K+1}}{1 - \alpha}.
 \label{eq:expected_tokens}
 \end{equation}
-Let $T_{\text{target}}$ denote the wall-clock latency of a target verification pass and $c \triangleq T_{\text{draft}} / T_{\text{target}}$ the relative per-step cost ratio of the drafter. One round of $K$ sequential draft steps plus one parallel target verification takes $(K \cdot c + 1)T_{\text{target}}$, yielding theoretical wall-clock speedup
+With target verification latency $T_{\text{target}}$ and relative per-step draft cost $c \triangleq T_{\text{draft}} / T_{\text{target}}$, wall-clock speedup is
 \begin{equation}
 \mathcal{S}(K, \alpha, c) = \frac{\mathbb{E}[\tau(K, \alpha)]}{1 + K \cdot c} = \frac{1 - \alpha^{K+1}}{(1 - \alpha)(1 + K \cdot c)}.
 \label{eq:speedup_law}
 \end{equation}
-Achieving net acceleration ($\mathcal{S} > 1$) strictly requires $c < \frac{\mathbb{E}[\tau] - 1}{K} \le \alpha$. As we demonstrate empirically in Section~\ref{sec:systems_ablation}, Eq.~\eqref{eq:speedup_law} explains both why eager Python execution stalls on high-bandwidth HBM3e GPUs ($c \approx 0.69$) and how static CUDA Graph compilation unlocks positive speedup.
+Net speedup ($\mathcal{S} > 1$) requires $c < (\mathbb{E}[\tau] - 1)/K \le \alpha$. In Section~\ref{sec:systems_ablation} and Section~\ref{sec:ascend_eval}, Eq.~\eqref{eq:speedup_law} predicts both eager host-dispatch losses ($c \in [0.69, 0.81]$) and graph-captured rescues across CUDA and Ascend.
 
 \section{System Design and Implementation}
-To guarantee an apples-to-apples evaluation and satisfy Track~B self-implementation requirements, our engine (\texttt{src/specdec/}, $\sim$1{,}150 lines of modular Python/PyTorch) never invokes \texttt{model.generate()} or external serving engines; both \texttt{VanillaDecoder} and \texttt{SpeculativeDecoder} operate directly on raw single-step \texttt{model(input\_ids, past\_key\_values, ...)} forward calls.
+Our engine (\texttt{src/specdec/}, $1{,}659$ lines of Python/PyTorch) never calls \texttt{model.generate()}; both \texttt{VanillaDecoder} and \texttt{SpeculativeDecoder} invoke single-pass forward steppers symmetrically.
 
 \subsection{The $(L-1)$ KV-Cache Prefix Invariant}
-Off-by-one mismatches between committed tokens, RoPE position indices, and cached key-value tensors are the most common source of silent corruption in custom speculative decoders. We design our engine around a strict loop invariant:
-
-\vspace{3pt}
+\vspace{2pt}
 \noindent\fbox{\parbox{0.96\columnwidth}{\small
-\textbf{Invariant ($(L-1)$ Prefix Cache):} At the start of every decoding round with committed sequence $x_{1:L}$ ($L \ge 1$), the target KV-cache holds strictly $L_{\text{tgt}} \le L - 1$ prefix states ($x_{1:L_{\text{tgt}}}$) and any stateful draft KV-cache holds $L_{\text{dft}} \le L - 1$ prefix states ($x_{1:L_{\text{dft}}}$), such that the latest committed token $x_L$ has \emph{not yet} been consumed by the target model.}}
-\vspace{3pt}
+\textbf{Invariant ($(L-1)$ Prefix Cache):} At the start of each round with committed sequence $x_{1:L}$ ($L \ge 1$), target and stateful draft KV-caches hold $L_{\text{tgt}} \le L - 1$ and $L_{\text{dft}} \le L - 1$ prefix states respectively, leaving latest committed token $x_L$ unfed to the target model.}}
+\vspace{2pt}
 
-This single invariant unifies every execution case without special branches:
-\begin{enumerate}[leftmargin=12pt, nosep, topsep=2pt]
-    \item \textbf{Round~1 Prefill ($L_{\text{tgt}} = L_{\text{dft}} = 0$):} Given prompt $x_{1:L_0}$, the drafter prefills $x_{1:L_0}$ ($L_{\text{dft}} \leftarrow L_0$) to sample $\hat{x}_{L_0+1}$ and rolls out $K-1$ steps ($L_{\text{dft}} \leftarrow L_0 + K - 1$). The target model processes $[x_{1:L_0}, \hat{x}_{L_0+1:L_0+K}]$ in \emph{one fused prefill-and-verify pass} ($L_{\text{tgt}} \leftarrow L_0 + K$), slicing the last $K+1$ logit positions.
-    \item \textbf{Partial Acceptance ($n < K$):} Emitting $[\hat{x}_{L+1:L+n}, x'_{L+n+1}]$ sets $L_{\text{new}} = L + n + 1$. Cropping/rewinding both caches to $L_{\text{new}} - 1 = L + n$ leaves $x'_{L+n+1}$ unfed with zero extra passes.
-    \item \textbf{All-$K$ Acceptance + Bonus ($n = K$):} Emitting $[\hat{x}_{L+1:L+K}, x_{L+K+1}]$ sets $L_{\text{new}} = L + K + 1$. Target cache length is already $L + K = L_{\text{new}} - 1$. Draft cache length is $L + K - 1$; on the next round, \texttt{committed[L\_dft:]} naturally yields $[\hat{x}_{L+K}, x_{L+K+1}]$, catching up via two compiled $1$-token steps without a separate round-end pass.
-    \item \textbf{Boundary Clipping:} With $r = T_{\max} - |Y|$ tokens remaining, setting $K_{\text{step}} = \min(K, r - 1)$ guarantees $n + 1 \le r$ and avoids wasted compute past $T_{\max}$ or EOS.
-\end{enumerate}
+This invariant unifies all four transitions without special branches: (1)~\emph{Round~1 Prefill:} drafter prefills $x_{1:L_0}$ and rolls out $K-1$ steps ($L_{\text{dft}} = L_0 + K - 1$), while target runs one fused prefill-and-verify pass over $[x_{1:L_0}, \hat{x}_{L_0+1:L_0+K}]$ ($L_{\text{tgt}} = L_0 + K$); (2)~\emph{Partial Acceptance ($n < K$):} committing $n+1$ tokens sets $L_{\text{new}} = L + n + 1$, and rewinding both caches to $L_{\text{new}} - 1 = L + n$ leaves $x'_{L+n+1}$ as the next anchor; (3)~\emph{All-$K$ + Bonus ($n = K$):} $L_{\text{new}} = L + K + 1$, so $L_{\text{tgt}} = L+K = L_{\text{new}}-1$ already holds and \texttt{committed[L\_dft:]} naturally catches the drafter up on the next round; (4)~\emph{Boundary Clipping:} $K_{\text{step}} = \min(K, T_{\max} - |Y| - 1)$ prevents overrun past $T_{\max}$.
 
-\subsection{Zero-Copy \texttt{StaticCache} \& CUDA Graphs}
+\subsection{Zero-Copy \texttt{StaticCache}: CUDA \& NPU Graphs}
 \begin{figure}[t]
     \centering
     \includegraphics[width=0.99\columnwidth]{fig_kv_architecture.pdf}
-    \caption{Systems execution and KV-cache architecture: (a) 1-round L20X timeline showing why eager \texttt{DynamicCache} stalls under $700+$ Python launches and 56 \texttt{torch.cat}/tok ($c=0.69$), whereas fixed-shape CUDA Graphs accelerate speculative throughput by $3.47\times$; (b) zero-copy $O(1)$ cursor rewind (\texttt{cache\_len $\leftarrow L_{\text{new}}-1$}) with causal attention masking ($\text{pos} > \text{cursor}$) over stale slots.}
+    \caption{Systems execution and KV-cache architecture: (a) 1-round timeline showing why eager \texttt{DynamicCache} stalls under $\sim$700 host launches/step ($0.76\times$ on H200; $0.59\times$ on Ascend 910B2), whereas CUDA/NPU Graphs boost small-LM throughput by $3.47\times$ / $4.09\times$; (b) zero-copy $O(1)$ cursor rewind (\texttt{cache\_len $\leftarrow L_{\text{new}}-1$}) with causal masking ($\text{pos} > \text{cursor}$) over stale slots.}
     \label{fig:kv_architecture}
 \end{figure}
-As shown in Figure~\ref{fig:kv_architecture}, we implement two interchangeable KV-cache backends:
-\begin{itemize}[leftmargin=11pt, nosep, topsep=2pt]
-    \item \textbf{Dynamic Cropping (\texttt{kv\_cache.py}):} Wraps \texttt{DynamicCache.crop($L_{\text{new}}-1$)} for CPU/MPS portability, but runs two \texttt{torch.cat} allocations per layer per step in eager mode (56 allocations/step on 28-layer \texttt{Qwen3-0.6B}).
-    \item \textbf{$O(1)$ Cursor-Rollback \texttt{StaticModelStepper} (\texttt{static\_runner.py}):} Pre-allocates fixed-address buffers $[1, H_{kv}, L_{\max}, D_h]$, materializes lazy storage once so GPU pointers stay invariant across \texttt{.reset()}, and rewinds rejected tokens in \emph{$O(1)$ time} via integer assignment (\texttt{cache\_len = prefix\_len}). Subsequent passes supply explicit \texttt{cache\_position} indices, overwriting stale slots in-place while Qwen's causal mask blocks positions $> \texttt{cache\_position}$ ($< 3\times 10^{-8}$ FP32 error). Fixed addresses and static shapes---$(1, 1)$ for drafting/vanilla and $(1, K+1)$ for target verification---enable \texttt{torch.compile(mode="reduce-overhead")} to capture each multi-layer pass as a \emph{single CUDA Graph replay}, removing Python dispatch symmetrically.
+As shown in Figure~\ref{fig:kv_architecture}, we provide three interchangeable backends sharing one stepper interface:
+\begin{itemize}[leftmargin=11pt, nosep, topsep=1.5pt]
+    \item \textbf{Dynamic Cropping (\texttt{kv\_cache.py}):} Wraps \texttt{DynamicCache.crop($L_{\text{new}}-1$)} for CPU/MPS portability, but incurs two \texttt{torch.cat} allocations per layer per step in eager mode.
+    \item \textbf{CUDA Graph \texttt{StaticModelStepper} (\texttt{static\_runner.py}):} Pre-allocates fixed-address buffers $[1, H_{kv}, L_{\max}, D_h]$, materializes lazy storage once so \texttt{data\_ptr} stays permanent across \texttt{.reset()}, and rewinds rejected tokens in $O(1)$ via integer assignment (\texttt{cache\_len = prefix\_len}) while causal masks block stale slots ($<3\times 10^{-8}$ FP32 error). Static shapes $(1,1)$ and $(1,K+1)$ allow \texttt{torch.compile(mode="reduce-overhead")} to capture each forward pass as a single CUDA Graph replay.
+    \item \textbf{Ascend \texttt{NpuGraphStepper} (\texttt{npu\_runner.py}):} Module-level bisection on CANN~8.3 / \texttt{torch\_npu~2.6} reveals two independent blockers preventing \texttt{torch.npu.NPUGraph} capture of \texttt{Qwen2ForCausalLM.forward}: (i)~\texttt{create\_causal\_mask} materializes a CPU tensor and copies it H2D inside capture (\texttt{aclrtMemcpy 107030}), and (ii)~fused SDPA (\texttt{npu\_fusion\_attention}) spawns an unjoined secondary stream (\texttt{AclmdlRICaptureEnd 107025}), while \texttt{TASK\_QUEUE\_ENABLE=2} forbids capture entirely. We therefore capture a hand-written \texttt{\_step} (\texttt{embed $\to$ layers $\to$ norm $\to$ lm\_head}) under eager attention using static \texttt{input\_ids}, \texttt{cache\_position}, and $(1,1,S,L_{\max})$ mask buffers refreshed \emph{outside} the graph in 3 vectorized kernels (\texttt{where}+\texttt{copy\_}). Because the graph reads buffer \emph{contents} at fixed pointers, \textbf{one graph per width $S \in \{1..K+1\}$} serves every sequence position while keeping $O(1)$ rollback; capturing all widths $1..K+1$ (handling boundary-clipped steps) adds $+4.7\%$--$7.4\%$ over $\{1, K+1\}$ alone, and sizing $L_{\max}=640$ adds $+1.5\%$--$2.1\%$.
 \end{itemize}
 
-\subsection{GPU-Pipelined Drafters \& Vocab Alignment}
-We eliminate three subtle bottlenecks in \texttt{drafters.py} and \texttt{speculative.py}:
-(1)~\textbf{Async $K$-Step Draft Pipelining:} avoiding per-step \texttt{.item()} stalls by chaining \texttt{[1, 1]} GPU token tensors across all $K$ draft passes with one end-of-round \texttt{.tolist()} copy and device-resident CUDA \texttt{torch.Generator} PRNGs;
-(2)~\textbf{Vectorized Verification Gather:} gathering all $m$ target/draft probabilities and uniform coins in two tensor ops rather than $3m$ syncs;
-(3)~\textbf{Padded-Vocabulary Alignment:} zero-padding \texttt{Qwen2.5-0.5B} ($V_{\text{dft}} = 151{,}936$) onto \texttt{Qwen2.5-7B}'s padded \texttt{lm\_head} ($V_{\text{tgt}} = 152{,}064$), preserving $\sum_{v} q_i(v) = 1$ and leaving $p_i$ exact.
-For \textbf{Prompt Lookup} (\texttt{PromptLookupDrafter}), we scan $x_{1:L-1}$ right-to-left (prioritizing recent context) for the longest trailing $n$-gram ($n \in [4, 2]$), proposing up to $K$ following tokens at zero VRAM cost.
+\subsection{Pipelined Drafters \& Padded-Vocab Alignment}
+In \texttt{drafters.py} and \texttt{speculative.py}, we (1) chain \texttt{[1,1]} device token tensors across $K$ draft steps with device-resident PRNGs and vectorized verification gathers (noting that on Ascend 910B2, micro-benchmarks show \texttt{.item()}/\texttt{.tolist()}/\texttt{synchronize()} cost only $0.020$--$0.032$\,ms, $<0.1$\,ms/round, confirming operator-enqueue count rather than D2H sync is the 910B2 bottleneck); (2) zero-pad \texttt{Qwen2.5-0.5B} ($V_{\text{dft}}=151{,}936$) onto \texttt{Qwen2.5-7B}'s tensor-parallel padded \texttt{lm\_head} ($V_{\text{tgt}}=152{,}064$), preserving $\sum_v q_i(v)=1$ and exact losslessness; and (3) scan $x_{1:L-1}$ right-to-left in \texttt{PromptLookupDrafter} for the longest trailing $n$-gram ($n \in [2,4]$ on H200; $n \in [2,6]$ on 910B2, $+3.7\%$ on summarization).
 
 \section{Experimental Setup}
-\paragraph{Hardware \& Software.}
-All GPU benchmarks ran on an Alibaba Cloud \textbf{NVIDIA L20X} GPU (140\,GiB HBM3e, CUDA~12.8, Driver~570.148.08, Python~3.11.18, \texttt{PyTorch~2.8.0+cu128}, \texttt{Transformers~4.57.6}) in native \texttt{bfloat16} (plus strict FP32 audits), excluding CUDA Graph warmup and bracketing end-to-end and TTFT timers with \texttt{torch.cuda.synchronize()}.
+\paragraph{Dual-Accelerator Platforms.}
+We evaluate on two distinct hardware/software stacks:
+(1)~\textbf{NVIDIA H200:} 141\,GiB HBM3e ($\sim 4.8$\,TB/s peak), CUDA~12.8, Python~3.11.18, \texttt{PyTorch~2.8.0+cu128}, \texttt{Transformers~4.57.6} ($T_{\max}=192$ new tokens); and
+(2)~\textbf{Huawei Ascend 910B2:} 64\,GB HBM2e ($1.63$\,TB/s measured stream bandwidth), CANN~8.3.RC1, Python~3.11.13, \texttt{torch\_npu~2.6.0.post1}, \texttt{Transformers~4.57.6} ($T_{\max}=128$ new tokens within cluster job limits, identical output JSON schema via \texttt{experiments/run\_npu.py}).
+All runs use native \texttt{bfloat16} (plus strict IEEE-754 \texttt{float32} audits), exclude graph warmup, and bracket end-to-end and TTFT timers with device synchronization.
 
-\paragraph{Model Pairs.}
-We evaluate two ModelScope open-weight families:
-(1)~\textbf{Qwen3:} target \texttt{Qwen3-8B} (36L) paired with \texttt{Qwen3-0.6B} (28L), \texttt{Qwen3-1.7B} (28L, ablating draft capacity without tokenizer mismatch), and \texttt{Prompt Lookup} ($n \in [2,4]$), with \texttt{enable\_thinking=False} for uniform non-reasoning formatting;
-(2)~\textbf{Qwen2.5:} target \texttt{Qwen2.5-7B-Instruct} (28L, $V=152{,}064$) paired with \texttt{Qwen2.5-0.5B-Instruct} (24L, $V=151{,}936$) and \texttt{Prompt Lookup}.
-
-\paragraph{Multi-Domain Benchmark \& Metrics.}
-We curated 30 prompts (\texttt{data/eval\_prompts.json}, $T_{\max} = 192$ new tokens/prompt, $5{,}760$ tokens/run) across three domains (10 each):
-(i)~\textbf{Open Writing} (analytical essays; low lexical overlap);
-(ii)~\textbf{Code Refactoring} (25--45 line Python classes requiring PEP~484 typing, thread safety, or KV-cache logic; structured syntax overlap); and
-(iii)~\textbf{Document Summarization} (150--250 word technical/clinical/financial reports requiring faithful numeric bullet extraction; high grounding overlap).
-We report aggregate and mean per-prompt $\text{tok/s}$, speedup, TTFT, batch acceptance rate, committed $\text{tok/pass}$, greedy match ratios, and target teacher-forced Perplexity (PPL).
+\paragraph{Models, Benchmark \& Metrics.}
+On H200 we evaluate \textbf{Qwen3} (\texttt{Qwen3-8B} 36L target with \texttt{0.6B} 28L, \texttt{1.7B} 28L, and \texttt{Lookup}, \texttt{enable\_thinking=False}) and \textbf{Qwen2.5} (\texttt{Qwen2.5-7B-Instruct} 28L target with \texttt{0.5B-Instruct} 24L and \texttt{Lookup}); on Ascend 910B2 we evaluate the shared BF16 \textbf{Qwen2.5} pair (the cluster hosts \texttt{Qwen3-8B} only in W8A8). Our 30-prompt suite (\texttt{data/eval\_prompts.json}) spans \textbf{Open Writing}, \textbf{Code Refactoring}, and \textbf{Document Summarization} (10 prompts each). To avoid cross-platform metric ambiguity, we distinguish \emph{Aggregate Speedup} ($\sum\text{tok}/\sum\text{time}$ ratio) from \emph{Mean Speedup} (per-prompt speedup averaged across prompts, \texttt{mean\_prompt\_speedup}), alongside TTFT, \emph{Per-tok Accept} ($\sum\text{accepted}/\sum\text{drafted}$), committed $\text{tok/pass}$, exact sequence parity, and teacher-forced Target PPL.
 
 \begin{figure}[t]
     \centering
-    \includegraphics[width=0.76\columnwidth]{fig4_lossless_kl_convergence.pdf}
+    \includegraphics[width=0.74\columnwidth]{fig4_lossless_kl_convergence.pdf}
     \caption{Log-log Monte Carlo convergence ($N = 10^2 \dots 3\times 10^4$) of empirical $\mathrm{KL}(\hat{P}_{\mathrm{spec}} \parallel P_{\mathrm{target}})$ over a 25-outcome 2-step joint distribution ($V=5, T=1.0$). Both lossless residual samplers decay at $O(1/N)$ to $<3.1\times 10^{-4}$, while naive $p(x)$ resampling stalls at $0.0751$.}
     \label{fig:kl_lossless}
 \end{figure}
@@ -243,34 +221,32 @@ We report aggregate and mean per-prompt $\text{tok/s}$, speedup, TTFT, batch acc
 \resizebox{\columnwidth}{!}{%
 \begin{tabular}{lcccc}
 \toprule
-\textbf{Verification Method} & \textbf{KL ($10^3$)} & \textbf{KL ($3\cdot 10^4$)} & \textbf{TV ($3\cdot 10^4$)} & \textbf{Unbiased?} \\
+\textbf{Verification Audit} & \textbf{KL ($10^3$)} & \textbf{KL ($3\cdot 10^4$)} & \textbf{TV ($3\cdot 10^4$)} & \textbf{Unbiased?} \\
 \midrule
 Residual (Small-LM) & $0.0151$ & $\mathbf{0.000228}$ & $\mathbf{0.0063}$ & \textbf{Yes} \\
 Point-Mass (Lookup) & $0.0105$ & $\mathbf{0.000304}$ & $\mathbf{0.0068}$ & \textbf{Yes} \\
 Naive $p(x)$ Resample & $0.0775$ & $0.075132$ & $0.1552$ & No ($330\times$) \\
 \midrule
-\multicolumn{5}{l}{\emph{Strict IEEE-754 FP32 Real-LLM Greedy Audit (12 prompts, 1{,}152 tok):}} \\
-\texttt{Qwen3-0.6B} $\to$ \texttt{1.7B} & \multicolumn{3}{c}{$12 / 12$ prompts ($1{,}152 / 1{,}152$ tok)} & $\mathbf{100.0\%}$ \\
-Prompt Lookup $\to$ \texttt{1.7B} & \multicolumn{3}{c}{$12 / 12$ prompts ($1{,}152 / 1{,}152$ tok)} & $\mathbf{100.0\%}$ \\
+\multicolumn{5}{l}{\emph{Strict IEEE-754 FP32 Greedy Parity (H200 \& Ascend 910B2, 12 prompts):}} \\
+H200: \texttt{0.6B} / Lookup $\to$ \texttt{Qwen3-1.7B} & \multicolumn{3}{c}{$12/12$ prompts each ($1{,}152/1{,}152$ tok)} & $\mathbf{100.0\%}$ \\
+910B2 Graph: \texttt{0.5B} $\to$ \texttt{Qwen2.5-7B} & \multicolumn{3}{c}{$12/12$ prompts ($768/768$ tok, $1.51\times$ agg)} & $\mathbf{100.0\%}$ \\
+910B2 Graph: Lookup $\to$ \texttt{Qwen2.5-7B} & \multicolumn{3}{c}{$12/12$ prompts ($768/768$ tok, $1.47\times$ agg)} & $\mathbf{100.0\%}$ \\
 \bottomrule
 \end{tabular}%
 }
-\caption{Dual-tier losslessness verification: (top) Monte Carlo 2-step joint distribution divergence against analytical $P_{\text{target}}$; (bottom) strict FP32 (\texttt{allow\_tf32=False}) greedy token-by-token parity on real Qwen3 weights.}
+\caption{Dual-tier losslessness verification: (top) Monte Carlo 2-step joint KL/TV divergence; (bottom) strict IEEE-754 FP32 greedy token-by-token parity across both NVIDIA H200 and Huawei Ascend 910B2 (\texttt{NpuGraphStepper}).}
 \label{tab:lossless_audit}
 \end{table}
 
 \section{Experimental Results and Analysis}
 
 \subsection{RQ1: Rigorous Verification of Losslessness}
-Evaluating distribution preservation directly on a $152{,}000$-token LLM vocabulary via empirical histograms is statistically infeasible due to exponential sequence space $V^T$. We therefore conduct a \textbf{dual-tier verification} combining an exact analytical small-vocabulary Monte Carlo test with real-LLM FP32 parity and perplexity audits (Table~\ref{tab:lossless_audit} and Figure~\ref{fig:kl_lossless}).
-
-\paragraph{Monte Carlo KL Convergence.}
-We construct a 2-step non-stationary Markov language model over $V=5$ ($25$ joint trajectories $(y_1, y_2)$) with adversarially mismatched target and draft transition matrices, computing the exact analytical joint distribution $P_{\text{target}}(y_1, y_2) = p(y_1 \mid x_L)p(y_2 \mid y_1)$. Across $N = 30{,}000$ independent speculative runs ($K=2, T=1.0$), empirical KL divergence decays linearly on a log-log $O(1/N)$ slope down to $\mathbf{2.28 \times 10^{-4}}$ (total variation $\text{TV}=0.0063$) for \texttt{SmallModelDrafter} and $\mathbf{3.04 \times 10^{-4}}$ ($\text{TV}=0.0068$) for point-mass \texttt{PromptLookupDrafter}. By contrast, the negative-control sampler that resamples directly from $p(x)$ upon rejection stalls permanently at $\text{KL} = 0.0751$ ($\text{TV} = 0.1552$)---a \textbf{$330\times$ larger divergence}---confirming the mathematical necessity of residual normalization (Eq.~\ref{eq:residual}) and validating our point-mass Prompt Lookup formulation (Eq.~\ref{eq:point_mass_residual}).
+Because empirical histograms over $V^T$ LLM trajectories are intractable, we combine an exact analytical small-vocabulary Monte Carlo test with dual-platform strict FP32 and PPL audits (Figure~\ref{fig:kl_lossless}, Table~\ref{tab:lossless_audit}). Across $N=30{,}000$ trials ($V=5$, 25 joint 2-step outcomes, $T=1.0$), empirical KL decays at $O(1/N)$ to $\mathbf{2.28\times 10^{-4}}$ (\texttt{SmallModelDrafter}) and $\mathbf{3.04\times 10^{-4}}$ (point-mass \texttt{PromptLookupDrafter}), whereas naive $p(x)$ resampling plateaus at $\text{KL}=0.0751$ (\textbf{$330\times$ higher bias}).
 
 \begin{figure*}[t]
     \centering
-    \includegraphics[width=0.72\textwidth]{fig5_eager_vs_cudagraph.pdf}
-    \caption{Systems bottleneck diagnosis on NVIDIA L20X across 30 prompts (\texttt{Qwen3-8B}, $K=5$, Greedy): naive Eager \texttt{DynamicCache} vs.\ our $O(1)$-rollback \texttt{StaticCache} + CUDA Graph engine. Compilation lifts Vanilla by $2.48\times$ ($44.9 \to 111.2$\,tok/s) and Small-LM Speculative Decoding by $3.47\times$ ($34.1 \to 118.6$\,tok/s agg, $123.5$\,tok/s mean).}
+    \includegraphics[width=0.96\textwidth]{fig5_eager_vs_cudagraph.pdf}
+    \caption{Dual-platform host-dispatch diagnosis and cross-accelerator parity across 30 prompts: (a) on NVIDIA H200 (\texttt{Qwen3-8B}), CUDA Graphs lift Vanilla $2.48\times$ and Small-LM Speculative Decoding $3.47\times$; (b) on Ascend 910B2 (\texttt{Qwen2.5-7B}), \texttt{NpuGraphStepper} lifts Vanilla $2.29\times$, Lookup $2.19\times$ ($67.2$\,tok/s), and \texttt{0.5B} Small-LM $4.09\times$ ($12.2 \to 50.0$\,tok/s, flipping $0.59\times$ loss to $1.11\times$ mean gain); (c) relative speedups converge across H200 and 910B2 despite a $2.8\times$ HBM bandwidth gap.}
     \label{fig:eager_vs_compiled}
 \end{figure*}
 
@@ -279,7 +255,7 @@ We construct a 2-step non-stationary Markov language model over $V=5$ ($25$ join
 \resizebox{0.94\textwidth}{!}{%
 \begin{tabular}{llccccccc}
 \toprule
-\textbf{Target Family} & \textbf{Decoding Method ($K=5$)} & \textbf{Agg.\ tok/s} & \textbf{Mean tok/s} & \textbf{Mean Speedup} & \textbf{TTFT (ms)} & \textbf{Accept Rate} & \textbf{Tok / Pass} & \textbf{Target PPL} \\
+\textbf{Target Family (H200)} & \textbf{Decoding Method ($K=5$)} & \textbf{Agg.\ tok/s} & \textbf{Mean tok/s} & \textbf{Mean Speedup} & \textbf{TTFT (ms)} & \textbf{Per-tok Accept} & \textbf{Tok / Pass} & \textbf{Target PPL} \\
 \midrule
 \multirow{4}{*}{\shortstack[l]{\textbf{Qwen3-8B}\\(Greedy, $T=0$)}}
  & Vanilla Baseline (Compiled) & $111.22$ & $111.24$ & $1.000\times$ & $31.81$ & --- & $1.000$ & $1.145$ \\
@@ -300,94 +276,108 @@ We construct a 2-step non-stationary Markov language model over $V=5$ ($25$ join
 \bottomrule
 \end{tabular}%
 }
-\caption{Main end-to-end results across all 30 multi-domain prompts ($5{,}760$ generated tokens per row, $T_{\max}=192$) on NVIDIA L20X using our symmetrical $O(1)$ \texttt{StaticCache} + CUDA Graph engine. Target PPL measures teacher-forced perplexity of generated sequences under the target LLM, confirming zero quality degradation.}
+\caption{Main end-to-end results on NVIDIA H200 across all 30 prompts ($5{,}760$ tokens/row, $T_{\max}=192$) using symmetrical $O(1)$ \texttt{StaticCache} + CUDA Graphs. \emph{Mean Speedup} reports per-prompt mean speedup (\texttt{mean\_prompt\_speedup}; corresponding aggregate ratios \texttt{Agg.\ tok/s} / Vanilla are $1.354\times$, $1.066\times$, $1.485\times$, and $1.088\times$).}
 \label{tab:main_results}
 \end{table*}
 
-\paragraph{Strict FP32 Parity vs.\ BF16 GEMV/GEMM Rounding.}
-In \texttt{bfloat16} greedy runs on \texttt{Qwen2.5-7B} and \texttt{Qwen3-8B}, exact 192-token sequence identity occurs on $46.7\%$--$80.0\%$ of prompts (with mean common prefix ratios of $70.6\%$--$91.4\%$), while target-model teacher-forced PPL remains indistinguishable to the third decimal place ($1.145$ vs.\ $1.139$--$1.143$, Table~\ref{tab:main_results}). Why do occasional late-sequence divergences arise in BF16? In vanilla decoding, \texttt{lm\_head} executes a vector-matrix multiply (cuBLAS GEMV, $\text{seq\_len}=1$), whereas speculative verification executes a matrix-matrix multiply (Tensor Core GEMM, $\text{seq\_len}=K+1=6$) with different parallel tile reduction trees; when top-1 and top-2 logits differ by $\le 1\,\text{ULP}$ ($\approx 0.015$ in 7-bit-mantissa BF16), non-associative rounding can flip a near-tie. To prove our KV-cache rollback logic itself has \emph{zero} algorithmic discrepancy, we run a 12-prompt greedy audit ($1{,}152$ tokens) in strict IEEE-754 \texttt{float32} with \texttt{allow\_tf32=False}: \textbf{both \texttt{SmallModelDrafter} and \texttt{PromptLookupDrafter} achieve $100.0\%$ ($12/12$ prompts, $1{,}152/1{,}152$ tokens) bit-for-bit token identity} against Vanilla (Table~\ref{tab:lossless_audit}).
+\paragraph{Strict IEEE-754 FP32 Parity vs.\ BF16 Rounding.}
+In \texttt{bfloat16} greedy runs, full-sequence exact match with Vanilla occurs on $46.7\%$--$80.0\%$ of prompts on H200 ($70.6\%$--$91.4\%$ common prefix) and $56.7\%$ ($17/30$, small-LM) to $100.0\%$ ($30/30$, Lookup $K=10$) on Ascend 910B2, with Target PPL invariant to the third decimal place (Table~\ref{tab:main_results}). These late-sequence BF16 bifurcations stem from hardware kernel selection: Vanilla ($S=1$) invokes $M=1$ GEMV whereas verification ($S=K+1$) invokes tiled GEMM with distinct reduction trees, flipping near-ties within $\le 1\,\text{ULP}$ ($\approx 0.015$ in BF16). Running a 12-prompt greedy oracle in strict IEEE-754 \texttt{float32} (\texttt{allow\_tf32=False}) yields \textbf{$100.0\%$ ($12/12$ prompts) bit-for-bit token identity for both drafters on \emph{both} NVIDIA H200 and Ascend 910B2 \texttt{NpuGraphStepper}} (Table~\ref{tab:lossless_audit}), proving zero algorithmic rollback error; notably, in FP32 on 910B2 where compute dominates dispatch, \texttt{0.5B} Small-LM ($1.51\times$, $37.80$\,tok/s) overtakes Prompt Lookup ($1.47\times$, $36.86$\,tok/s).
 
-\subsection{Systems Diagnosis: Resolving the Eager CPU-Dispatch Bottleneck}
+\subsection{Systems Diagnosis on NVIDIA H200}
 \label{sec:systems_ablation}
-A central systems finding of our work emerges when comparing naive PyTorch eager execution (\texttt{DynamicCache}) against our $O(1)$ \texttt{StaticCache} + CUDA Graph engine on NVIDIA L20X (Figure~\ref{fig:eager_vs_compiled}).
-
-In eager mode on \texttt{Qwen3-8B}, Vanilla achieves $44.88\,\text{tok/s}$ ($22.28\,\text{ms/pass}$). Although \texttt{Qwen3-0.6B} ($K=5$) cuts target forward passes by \textbf{$72.6\%$} ($3.653\,\text{tok/pass}$) and \texttt{Qwen3-1.7B} cuts target passes by \textbf{$75.5\%$} ($4.088\,\text{tok/pass}$), their eager wall-clock throughputs are $34.14\,\text{tok/s}$ ($0.76\times$) and $37.76\,\text{tok/s}$ ($0.84\times$)---paradoxically making the $3\times$ larger \texttt{1.7B} model \emph{faster} than \texttt{0.6B}!
-
-Equation~\eqref{eq:speedup_law} reveals the exact physical root cause. On a $4\,\text{TB/s}$ HBM3e L20X GPU, streaming $1.2\,\text{GB}$ of \texttt{Qwen3-0.6B} weights takes $\sim 0.3\,\text{ms}$ and $16.4\,\text{GB}$ of \texttt{Qwen3-8B} takes $\sim 4.1\,\text{ms}$; however, eager Python operator dispatch and \texttt{DynamicCache} \texttt{torch.cat} reallocation cost $\sim 0.52\,\text{ms}$ \emph{per Transformer layer}. Because \texttt{Qwen3-0.6B} and \texttt{Qwen3-1.7B} both have $28$ layers versus \texttt{Qwen3-8B}'s $36$ layers, eager draft latency is $T_{\text{draft}} \approx 15.4\,\text{ms}$ ($c = 15.4 / 22.3 = \mathbf{0.69}$), violating the break-even bound $c < (3.65 - 1)/5 = 0.53$ and yielding $\mathcal{S} = 3.653 / (1 + 5 \times 0.69) = 0.82\times$. Conversely, 0-layer Prompt Lookup has $c \approx 0$, achieving $61.76\,\text{tok/s}$ ($1.38\times$ agg, $1.47\times$ mean) even in eager mode.
-
-Enabling \texttt{StaticModelStepper} + CUDA Graphs symmetrically collapses Python dispatch overhead, lifting Vanilla by \textbf{$2.48\times$} to $111.22\,\text{tok/s}$ ($8.99\,\text{ms/pass}$) and Small-LM Speculative Decoding by \textbf{$3.47\times$} to $118.60\,\text{tok/s}$ agg / $123.45\,\text{tok/s}$ mean ($c$ drops from $0.69 \to 0.46$), crossing the break-even boundary into net wall-clock speedup ($1.11\times$ mean overall, and up to $1.29\times$ on grounded domains) while restoring \texttt{0.6B}'s speed advantage over \texttt{1.7B} on grounded tasks.
+On NVIDIA H200 (\texttt{Qwen3-8B}, Figure~\ref{fig:eager_vs_compiled}a), eager Vanilla runs at $44.88\,\text{tok/s}$ ($22.28\,\text{ms/pass}$). Although \texttt{Qwen3-0.6B} and \texttt{1.7B} cut target passes by $72.6\%$ ($3.65\,\text{tok/pass}$) and $75.5\%$ ($4.09\,\text{tok/pass}$), eager throughputs drop to $34.14\,\text{tok/s}$ ($0.76\times$) and $37.76\,\text{tok/s}$ ($0.84\times$). By Eq.~\eqref{eq:speedup_law}, streaming $1.2\,\text{GB}$ of \texttt{0.6B} weights at $\sim 4.8\,\text{TB/s}$ takes $<0.3\,\text{ms}$, yet Python dispatch and 56 \texttt{torch.cat} allocations cost $\sim 0.52\,\text{ms/layer}$ across 28 layers ($T_{\text{draft}} \approx 15.4\,\text{ms}$, $c = 0.69 > 0.53$ break-even). Symmetrical \texttt{StaticModelStepper} + CUDA Graphs boost Vanilla $2.48\times$ to $111.22\,\text{tok/s}$ and Small-LM Speculative Decoding \textbf{$3.47\times$} to $118.60\,\text{tok/s}$ agg / $123.45\,\text{tok/s}$ mean ($c: 0.69 \to 0.46$), crossing into net speedup.
 
 \begin{figure*}[t]
     \centering
     \includegraphics[width=0.95\textwidth]{fig_exp_domains_3panel.pdf}
-    \caption{Multi-domain and cross-family performance ($K=5$, Compiled Greedy, 10 prompts/domain): (a) \texttt{Qwen3-8B} speedup vs.\ Vanilla; (b) \texttt{Qwen3-8B} step efficiency (ceiling $K+1=6$); (c) \texttt{Qwen2.5-7B-Instruct} generality, reaching $260.9$\,tok/s ($1.98\times$ agg, $2.05\times$ mean speedup) on Summarization and $223.9$\,tok/s ($1.71\times$ agg) on Code.}
+    \caption{Multi-domain and cross-family performance on H200 ($K=5$, Compiled Greedy, 10 prompts/domain): (a) \texttt{Qwen3-8B} speedup; (b) \texttt{Qwen3-8B} step efficiency (ceiling $K+1=6$); (c) \texttt{Qwen2.5-7B-Instruct} generality, reaching $260.9$\,tok/s ($1.98\times$ agg, $2.05\times$ mean) on Summarization and $223.9$\,tok/s ($1.71\times$ agg) on Code.}
     \label{fig:domain_all}
 \end{figure*}
 
-\subsection{RQ2 \& RQ3: Domain Specialization and Cross-Family Generality}
-Table~\ref{tab:main_results}, Table~\ref{tab:domain_breakdown}, and Figure~\ref{fig:domain_all} present results across both LLM families and all three domains. Three clear insights stand out:
+\subsection{RQ2 \& RQ3: Domain Specialization \& Generality}
+Tables~\ref{tab:main_results}--\ref{tab:domain_breakdown} and Figure~\ref{fig:domain_all} highlight three findings:
+(1)~\textbf{Lexical Grounding Drives Lookup Dominance:} On Summarization and Code Refactoring, recurring identifiers and numeric spans let $0\text{B}$ \texttt{Prompt Lookup} reach \textbf{$205.68\,\text{tok/s}$ ($1.85\times$ agg / $1.90\times$ mean)} on \texttt{Qwen3-8B} and \textbf{$260.90\,\text{tok/s}$ ($1.98\times$ agg / $2.05\times$ mean)} on \texttt{Qwen2.5-7B} Summarization ($223.86\,\text{tok/s}$, $1.71\times$ agg on Code) while cutting TTFT ($27.6 \to 17.4\,\text{ms}$); on low-overlap Open Writing it degrades safely to $1.06\times$--$1.08\times$.
+(2)~\textbf{Parametric Generalization:} \texttt{SmallModelDrafter} commits $2.75$--$3.24\,\text{tok/pass}$ on Writing and up to \textbf{$4.91\,\text{tok/pass}$} on Summarization, yielding $1.20\times$--$1.28\times$ speedups on grounded tasks ($0.84\times$--$0.89\times$ on Writing, where draft prefill and $35.5\%$ acceptance sit slightly below break-even).
+(3)~\textbf{Stochastic \& Cross-Family Consistency:} Sampling ($T=0.7$, Table~\ref{tab:main_results}) mirrors greedy gains ($1.47\times$ Lookup, $4.16\,\text{tok/pass}$ on \texttt{1.7B}) with invariant PPL ($1.189$ vs.\ $1.181$--$1.194$), and shallower 24-layer \texttt{Qwen2.5-0.5B} outperforms 28-layer \texttt{Qwen3-0.6B} ($1.13\times$ vs.\ $1.11\times$ mean).
 
 \begin{table}[t]
 \centering
 \resizebox{\columnwidth}{!}{%
 \begin{tabular}{llccc}
 \toprule
-\textbf{Target} & \textbf{Drafter ($K=5$)} & \textbf{Writing} & \textbf{Code} & \textbf{Summ.} \\
+\textbf{Platform / Target} & \textbf{Drafter} & \textbf{Writing} & \textbf{Code} & \textbf{Summ.} \\
 \midrule
-\multirow{3}{*}{\texttt{Qwen3-8B}}
- & Lookup ($0\text{B}$) & $1.06\times$ {\scriptsize($1.08$)} & $\mathbf{1.37\times}$ {\scriptsize($1.37$)} & $\mathbf{1.85\times}$ {\scriptsize($1.89$)} \\
+\multirow{3}{*}{\shortstack[l]{H200\\\texttt{Qwen3-8B}}}
+ & Lookup ($K=5$) & $1.06\times$ {\scriptsize($1.08$)} & $\mathbf{1.37\times}$ {\scriptsize($1.37$)} & $\mathbf{1.85\times}$ {\scriptsize($1.89$)} \\
  & \texttt{Qwen3-0.6B} & $0.84\times$ {\scriptsize($2.75$)} & $1.20\times$ {\scriptsize($4.08$)} & $1.28\times$ {\scriptsize($4.48$)} \\
  & \texttt{Qwen3-1.7B} & $0.88\times$ {\scriptsize($3.24$)} & $1.17\times$ {\scriptsize($4.39$)} & $1.25\times$ {\scriptsize($4.91$)} \\
 \midrule
-\multirow{2}{*}{\texttt{Qwen2.5-7B}}
- & Lookup ($0\text{B}$) & $\mathbf{1.08\times}$ {\scriptsize($1.10$)} & $\mathbf{1.71\times}$ {\scriptsize($1.78$)} & $\mathbf{1.98\times}$ {\scriptsize($2.06$)} \\
+\multirow{2}{*}{\shortstack[l]{H200\\\texttt{Qwen2.5-7B}}}
+ & Lookup ($K=5$) & $\mathbf{1.08\times}$ {\scriptsize($1.10$)} & $\mathbf{1.71\times}$ {\scriptsize($1.78$)} & $\mathbf{1.98\times}$ {\scriptsize($2.06$)} \\
  & \texttt{Qwen2.5-0.5B} & $0.85\times$ {\scriptsize($2.83$)} & $1.28\times$ {\scriptsize($4.58$)} & $1.25\times$ {\scriptsize($4.51$)} \\
+\midrule
+\multirow{2}{*}{\shortstack[l]{Ascend 910B2\\\texttt{Qwen2.5-7B}}}
+ & Lookup ($K=16$) & $\mathbf{1.09\times}$ {\scriptsize($1.13$)} & $\mathbf{1.70\times}$ {\scriptsize($2.02$)} & $\mathbf{1.66\times}$ {\scriptsize($1.99$)} \\
+ & \texttt{Qwen2.5-0.5B} & $0.89\times$ {\scriptsize($2.90$)} & $1.22\times$ {\scriptsize($4.20$)} & $1.20\times$ {\scriptsize($4.11$)} \\
 \bottomrule
 \end{tabular}%
 }
-\caption{Domain-wise aggregate wall-clock speedup and committed tokens per target pass (in parentheses) under compiled greedy decoding.}
+\caption{Domain-wise aggregate speedup and committed $\text{tok/pass}$ (in parentheses) across H200 and Ascend 910B2.}
 \label{tab:domain_breakdown}
 \end{table}
 
-\paragraph{1. Task Grounding Dictates Drafter Dominance.}
-In \textbf{Document Summarization} and \textbf{Code Refactoring}, outputs preserve technical identifiers, method signatures, dates, and numeric entities present in the prompt. Zero-parameter \texttt{Prompt Lookup} exploits this recurring $n$-gram structure at virtually zero draft latency, reaching \textbf{$205.68\,\text{tok/s}$ ($1.85\times$ agg, $1.90\times$ mean speedup)} on \texttt{Qwen3-8B} Summarization and \textbf{$260.90\,\text{tok/s}$ ($1.98\times$ agg, $2.05\times$ mean speedup)} on \texttt{Qwen2.5-7B} Summarization, as well as \textbf{$223.86\,\text{tok/s}$ ($1.71\times$ agg, $1.75\times$ mean)} on \texttt{Qwen2.5-7B} Code Refactoring---while also \emph{reducing} TTFT ($27.6 \to 17.4\,\text{ms}$) because it incurs no draft-model prefill pass! On \textbf{Open Writing}, where prompts are 20--35 tokens long and lexical overlap is minimal, Prompt Lookup gracefully degrades to $1.06\times$--$1.08\times$ ($1.08$--$1.10\,\text{tok/pass}$) with zero slowdown penalty.
-
-\paragraph{2. High Step Efficiency of Parametric Small-LM Drafters.}
 \begin{figure*}[t]
     \centering
     \includegraphics[width=0.95\textwidth]{fig_exp_ablations_3panel.pdf}
-    \caption{Hyperparameter ablations on the 12-prompt balanced subset (\texttt{Qwen3-8B}, Compiled): (a) Small-LM drafters exhibit the inverted-U speedup curve over $K \in \{1..8\}$ peaking at $K=3$--$4$ ($124.7$\,tok/s, $1.133\times$ mean), while Prompt Lookup scales monotonically to $153.8$\,tok/s ($1.499\times$ mean); (b) step efficiency reaches $4.99$\,tok/pass at $K=8$; (c) across $T \in [0, 1.3]$, \texttt{Qwen3-1.7B} retains positive speedup ($3.98$\,tok/pass, $1.05\times$ mean) even at $T=1.3$.}
+    \caption{Hyperparameter ablations on the 12-prompt balanced subset (H200, \texttt{Qwen3-8B}): (a) Small-LM drafters follow the inverted-U speedup curve over $K \in \{1..8\}$ peaking at $K=3$--$4$ ($124.7$\,tok/s, $1.133\times$ mean), while Lookup scales monotonically to $153.8$\,tok/s ($1.499\times$ mean); (b) step efficiency reaches $4.99$\,tok/pass at $K=8$; (c) across $T \in [0, 1.3]$, \texttt{Qwen3-1.7B} retains positive speedup ($3.98$\,tok/pass, $1.05\times$ mean) even at $T=1.3$.}
     \label{fig:ablations_all}
 \end{figure*}
-Unlike Prompt Lookup, \texttt{SmallModelDrafter} generalizes syntactically and semantically even without verbatim prompt spans, committing $2.75$--$3.24\,\text{tok/pass}$ on Open Writing, $4.08$--$4.58\,\text{tok/pass}$ on Code Refactoring, and up to \textbf{$4.91\,\text{tok/pass}$} ($79.35\%$ batch acceptance) on Summarization. On Code and Summarization, \texttt{Qwen3-0.6B} and \texttt{Qwen2.5-0.5B} achieve $1.20\times$--$1.28\times$ speedup ($131.3$--$167.6\,\text{tok/s}$); on high-entropy Open Writing, lower acceptance ($35.5\%$) falls slightly below the L20X break-even bound ($0.84\times$--$0.88\times$), motivating adaptive draft gating on creative tasks.
-
-\paragraph{3. Seamless Cross-Family \& Stochastic Generalization.}
-Under stochastic sampling ($T=0.7, \text{top-}p=0.9$, Table~\ref{tab:main_results}), step efficiency and speedup mirror greedy decoding ($1.47\times$ mean speedup for Prompt Lookup, $4.16\,\text{tok/pass}$ and $1.04\times$ for \texttt{Qwen3-1.7B}), with output PPL matching Vanilla ($1.189$ vs.\ $1.181$--$1.194$). Moreover, \texttt{Qwen2.5-0.5B} + \texttt{7B} achieves higher speedups ($1.13\times$ overall, $1.28\times$ on Code) than \texttt{Qwen3-0.6B} + \texttt{8B} due to \texttt{0.5B}'s shallower depth ($24$ vs.\ $28$ layers) and width ($896$ vs.\ $1024$), lowering $c$.
 
 \subsection{Hyperparameter Ablation Studies}
-\paragraph{Draft Horizon $K$ (Figure~\ref{fig:ablations_all}a--b).}
-Sweeping $K \in \{1, 2, 3, 4, 5, 6, 8\}$ validates Eq.~\eqref{eq:speedup_law}. At $K=1$, conditional acceptance is high ($79.6\%$ for \texttt{0.6B}, $84.2\%$ for \texttt{1.7B}; $1.79$--$1.84\,\text{tok/pass}$), yet verification overhead limits speedup to $0.96\times$. Speedup peaks at \textbf{$K=3$ for \texttt{Qwen3-0.6B} ($124.72\,\text{tok/s}$ agg, $125.96\,\text{tok/s}$ mean, $1.121\times$ agg / $1.133\times$ mean)} and \textbf{$K=4$ for \texttt{Qwen3-1.7B} ($122.69\,\text{tok/s}$ agg, $124.86\,\text{tok/s}$ mean)}. Beyond $K=5$, $\mathbb{E}[\tau]$ saturates while $K \cdot c$ grows linearly, pulling $K=8$ to $0.94\times$--$0.98\times$ despite $4.28$--$4.99\,\text{tok/pass}$. Conversely, Prompt Lookup ($c \approx 0$) scales monotonically from $132.0 \to \mathbf{153.78\,\text{tok/s}}$ ($1.50\times$ mean) at $K=8$.
+Sweeping $K \in \{1..8\}$ on H200 (Figure~\ref{fig:ablations_all}a--b) confirms Eq.~\eqref{eq:speedup_law}: Small-LM speedup peaks at \textbf{$K=3$ for \texttt{0.6B} ($124.72\,\text{tok/s}$ agg, $1.133\times$ mean)} and \textbf{$K=4$ for \texttt{1.7B} ($122.69\,\text{tok/s}$ agg)} before linear draft cost $K \cdot c$ pulls $K=8$ to $0.94\times$--$0.98\times$, whereas $0\text{B}$ Prompt Lookup ($c \approx 0$) grows monotonically to $153.78\,\text{tok/s}$ ($1.50\times$ mean). Across temperatures $T \in [0, 1.3]$ (Figure~\ref{fig:ablations_all}c), \texttt{0.6B} holds $1.04\times$--$1.08\times$ for $T \le 1.0$ before dipping to $0.96\times$ at $T=1.3$, whereas \texttt{1.7B} retains $3.98\,\text{tok/pass}$ ($1.05\times$ mean) at $T=1.3$.
 
-\paragraph{Sampling Temperature $T$ (Figure~\ref{fig:ablations_all}c).}
-Across $T \in \{0.0, 0.3, 0.7, 1.0, 1.3\}$ ($K=5$), higher temperatures flatten $p_i$ and $q_i$. \texttt{Qwen3-0.6B} holds $3.58$--$3.65\,\text{tok/pass}$ for $T \le 1.0$ ($1.04\times$--$1.08\times$ speedup) before dipping to $3.27\,\text{tok/pass}$ ($0.96\times$) at $T=1.3$, whereas \texttt{Qwen3-1.7B} tracks \texttt{8B}'s tail logits, retaining $3.98\,\text{tok/pass}$ ($60.4\%$ acceptance, $1.05\times$ mean speedup) even at $T=1.3$.
+\subsection{Cross-Platform Generalization on Ascend 910B2}
+\label{sec:ascend_eval}
+To test whether our systems conclusions generalize beyond NVIDIA CUDA, we port the unmodified core engine to a \textbf{Huawei Ascend 910B2} NPU and evaluate the same 30-prompt suite on \texttt{Qwen2.5-7B} + \texttt{0.5B} (Table~\ref{tab:ascend_npu}, Figure~\ref{fig:eager_vs_compiled}b--c).
+
+\begin{table}[t]
+\centering
+\resizebox{\columnwidth}{!}{%
+\begin{tabular}{lccccc}
+\toprule
+\textbf{Ascend 910B2 Path (\texttt{Qwen2.5-7B})} & \textbf{Vanilla} & \textbf{Lookup} & \textbf{0.5B} & \textbf{Lkp Spd} & \textbf{0.5B Spd} \\
+\midrule
+A. Stock Eager (\texttt{sdpa}, $K=5$) & $20.61$ & $30.63$ & $12.23$ & $1.49\times$/$1.63\times$ & $0.59\times$/$0.60\times$ \\
+B. Eager + \texttt{TASK\_QUEUE=2} & $27.96$ & $43.57$ & $25.24$ & $1.56\times$/$1.76\times$ & $0.90\times$/$0.91\times$ \\
+C. \texttt{NpuGraph} (all widths $1..K\!+\!1$) & $46.30$ & $65.50$ & $\mathbf{50.01}$ & $1.42\times$/$1.53\times$ & $\mathbf{1.08\times}$/$\mathbf{1.11\times}$ \\
+D. \texttt{NpuGraph} + Win640, $K=16$ & $\mathbf{47.26}$ & $\mathbf{67.20}$ & $\mathbf{50.01}$ & $\mathbf{1.42\times}$/$\mathbf{1.55\times}$ & $\mathbf{1.08\times}$/$\mathbf{1.11\times}$ \\
+\midrule
+\emph{Ref: NVIDIA H200 (CUDA Graph)} & $131.56$ & $195.30$ & $143.08$ & $1.49\times$/$1.63\times$ & $1.09\times$/$1.13\times$ \\
+\bottomrule
+\end{tabular}%
+}
+\caption{Ascend 910B2 progression (30 prompts $\times$ 128 tok, Agg.\ tok/s) vs.\ H200 reference. Speedup columns list \texttt{Agg.}/\texttt{Mean} prompt speedup.}
+\label{tab:ascend_npu}
+\end{table}
+
+\paragraph{1. Host-Dispatch Law \& Predictive $c$-Ratio Rescue.}
+In stock eager mode, a \texttt{0.5B} (24L) step takes $35.13\,\text{ms}$ ($1.46\,\text{ms/L}$) vs.\ $43.31\,\text{ms}$ ($1.55\,\text{ms/L}$) for \texttt{7B} (28L)---a $15.4\times$ parameter ratio changing step time by only $23\%$! Fitting $\text{step\_ms} = 34.56 + 1.149\Phi$ ($\Phi$ in billions) recovers slope $1/1.149 = \mathbf{1.63\,\text{TB/s}}$ (matching 910B2's HBM2e peak) and $34.6\,\text{ms}$ pure host dispatch; measuring CPU enqueue without sync gives $39.53\,\text{ms}$ vs.\ $39.45\,\text{ms}$ wall-clock, proving the NPU idles waiting on host queuing. While \texttt{sdpa} ($-15\%$) + \texttt{TASK\_QUEUE\_ENABLE=2} ($-28\%$) cut 7B eager steps by $-39\%$ ($48.83 \to 29.82\,\text{ms}$), eager $c = 35.13/43.31 = 0.81$ violates the $K=5$ break-even bound $(3.73-1)/5 = 0.55$, predicting a net loss confirmed at $\mathbf{0.59\times}$ ($12.23\,\text{tok/s}$). \texttt{NpuGraphStepper} cuts \texttt{0.5B} steps by $5.4\times$ ($35.1 \to 6.5\,\text{ms}$) vs.\ $1.6\times$ on $S=6$ target verify ($43.3 \to 26.6\,\text{ms}$), dropping $c \to \mathbf{0.24} < 0.55$ and boosting \texttt{0.5B} throughput \textbf{$4.09\times$ to $50.01\,\text{tok/s}$ ($1.08\times$ agg / $1.11\times$ mean speedup)}---demonstrating that \emph{layer depth, not parameter count, dictates drafter viability on dispatch-bound hardware}.
+
+\paragraph{2. Step-Jump Width Cost \& Cross-Platform Invariance.}
+Profiling graph replay across verify widths $S$ reveals a step function rather than linear growth: \texttt{7B} jumps $+21\%$ from $S=1$ GEMV ($20.69\,\text{ms}$) to $S=2$ GEMM ($25.05\,\text{ms}$), then stays nearly flat through $S=6$ ($26.61\,\text{ms}$) and $S=11$ ($26.87\,\text{ms}$). Consequently, once graphs remove dispatch, Lookup horizon $K$ should be \emph{enlarged} ($K=16, n\le 6 \to \mathbf{67.20\,\text{tok/s}}$, peaking at $118.4\,\text{tok/s}$ on \texttt{code\_06}), while relative agg speedup slightly compresses ($1.56\times \to 1.42\times$) because $S=1$ Vanilla sits on GEMV. Non-intrusive call-count probing (\texttt{graph\_round\_probe.py}) further shows that once captured, $\sim 90\%$ of wall-clock time is device execution: one $K=5$ Small-LM round spends $33.8\,\text{ms}$ ($57\%$) in five \texttt{0.5B} draft replays ($6.75\,\text{ms}$ each) versus $25.6\,\text{ms}$ ($43\%$) in one \texttt{7B} verification replay, pinpointing draft forward depth---not host overhead---as the post-capture ceiling. Crucially, although H200 delivers $\sim 2.8\times$ higher raw tok/s (tracking the $4.8$ vs.\ $1.63\,\text{TB/s}$ HBM ratio), \textbf{relative mean speedups match within $2\%$--$6\%$ across architectures} ($1.55\times$ vs.\ $1.63\times$ Lookup; $1.11\times$ vs.\ $1.13\times$ Small-LM; Table~\ref{tab:domain_breakdown} and Table~\ref{tab:ascend_npu}).
 
 \section{Interactive Demonstration System}
-For live classroom demonstration, we built a zero-CDN web platform (\texttt{demo/app.py}, \texttt{demo/static/index.html}) using FastAPI and Server-Sent Events (SSE):
-\begin{itemize}[leftmargin=11pt, nosep, topsep=2pt]
-    \item \textbf{Dual-Pane Live Streaming:} Configures presets or custom prompts, drafter (\texttt{Small LM} vs.\ \texttt{Lookup}), $K \in [1, 10]$, and $T$, streaming side-by-side against \texttt{VanillaDecoder} over a shared CUDA Graph stepper.
-    \item \textbf{Token-Provenance Coloring:} Highlights \textcolor{accgreen}{\textbf{emerald green}} accepted drafts, \textcolor{bonusblue}{\textbf{royal blue}} all-$K$ bonus tokens, and \textcolor{corrred}{\textbf{coral red}} target-corrected/resampled tokens (with rejected-draft tooltips).
-    \item \textbf{Live Telemetry:} Streams real-time $\text{tok/s}$, speedup, acceptance rate, target passes saved, and an automated greedy bit-exact parity badge.
-\end{itemize}
+Our zero-CDN FastAPI + Server-Sent Events (SSE) web platform (\texttt{demo/app.py}, \texttt{demo/static/index.html}) provides: (i)~\textbf{Dual-Pane Live Streaming} comparing \texttt{SpeculativeDecoder} (\texttt{Small LM} or \texttt{Lookup}, configurable $K, T$) side-by-side against \texttt{VanillaDecoder} over a shared graph stepper; (ii)~\textbf{Token-Provenance Coloring} highlighting \textcolor{accgreen}{\textbf{emerald green}} accepted drafts, \textcolor{bonusblue}{\textbf{royal blue}} all-$K$ bonus tokens, and \textcolor{corrred}{\textbf{coral red}} resampled tokens (with rejected-draft tooltips); and (iii)~\textbf{Live Telemetry} tracking $\text{tok/s}$, speedup, acceptance rate, passes saved, and greedy bit-exact parity badges.
 
 \section{Plan Adjustments and Limitations}
-\paragraph{Adjustments \& Implementation Integrity.}
-Relative to our Phase~1 proposal, we made three principled refinements: (1)~\emph{Hardware:} deploying on an NVIDIA L20X (140\,GiB HBM3e) server rather than waiting on shared lab Ascend NPUs while keeping \texttt{cuda}/\texttt{npu}/\texttt{mps}/\texttt{cpu} portability; (2)~\emph{Same-Family Draft Ablation:} ablating draft capacity cleanly within \texttt{Qwen3} (\texttt{0.6B} vs.\ \texttt{1.7B} vs.\ \texttt{Lookup}) to avoid cross-family thinking-tag/tokenizer drift, and testing generality separately on \texttt{Qwen2.5-7B} + \texttt{0.5B}; (3)~\emph{Single-Stream Systems Depth:} focusing on $\text{batch size}=1$ and adding our $O(1)$ \texttt{StaticCache} + CUDA Graph diagnosis. All core decoding, caching, drafting, verification, benchmark, and UI modules were written from scratch; PyTorch \citep{paszke2019pytorch} and HuggingFace weights \citep{qwen25, qwen3} execute single-pass forward ops only.
+\paragraph{Adjustments \& Integrity.}
+Relative to our Phase~1 proposal, we fulfilled and expanded our hardware plan into a \emph{dual-platform study} across NVIDIA H200 and Huawei Ascend 910B2, ablated draft capacity cleanly within \texttt{Qwen3} (\texttt{0.6B} vs.\ \texttt{1.7B} vs.\ \texttt{Lookup}) while testing cross-family/cross-chip generality on \texttt{Qwen2.5-7B} + \texttt{0.5B}, and deepened single-stream ($\text{batch size}=1$) systems analysis via CUDA and Ascend NPU Graph steppers. All core decoding, caching, drafting, verification, benchmark, and UI code was implemented from scratch over single-pass PyTorch/HuggingFace forward ops \citep{paszke2019pytorch, qwen25, qwen3}.
 
 \paragraph{Limitations \& Future Work.}
-On $4\,\text{TB/s}$ HBM3e GPUs, a 28-layer drafter paired with a 36-layer $8\text{B}$ target leaves a modest depth gap; pairing shallow 2--4 layer heads (\textsc{EAGLE}/\textsc{Medusa}) or $32\text{B}$--$72\text{B}$ targets would drop $c < 0.08$ ($>2.5\times$ speedup). Dynamic entropy-based $K_t$ controllers, hybrid Lookup-then-Small-LM drafting, and block-diagonal masks for $B > 1$ continuous batching are natural extensions.
+First, Ascend 910B2 runs are single-pass ($\pm 5\%$ variance), use $T_{\max}=128$ to fit 1-hour cluster quotas, and cover \texttt{Qwen2.5} (as the node hosts \texttt{Qwen3-8B} only in W8A8). Second, on 910B2, 5 sequential \texttt{0.5B} draft replays ($33.8\,\text{ms}$, $57\%$) plus per-replay mask refreshes account for a $\sim 15\,\text{ms/round}$ gap ($74.6\,\text{ms}$ measured vs.\ $59.4\,\text{ms}$ $c$-model bound); fusing all $K$ draft steps and target verification into a \emph{single super-graph} and adopting 2--4 layer heads (\textsc{EAGLE}/\textsc{Medusa}) are high-leverage extensions alongside $B>1$ continuous batching.
 
 \section{Conclusion}
-We presented a complete, self-implemented speculative decoding engine, rigorous losslessness verification framework, and interactive streaming demonstration system for autoregressive LLMs. By establishing the $(L-1)$ KV-cache prefix invariant, unifying point-mass Prompt Lookup with parametric Small-LM drafting under residual rejection sampling, and eliminating Python per-layer dispatch via an $O(1)$-rollback \texttt{StaticCache} compiled with CUDA Graphs, our system achieves $100.0\%$ FP32 greedy equivalence, $2.28\times 10^{-4}$ Monte Carlo KL divergence, $3.47\times$ throughput gains over eager speculative execution, and up to $2.05\times$ mean wall-clock speedup ($260.9\,\text{tok/s}$) on grounded generation tasks.
+We presented a self-implemented, mathematically lossless speculative decoding engine, dual-platform graph-capture runtime, and live SSE demonstration system across NVIDIA H200 and Huawei Ascend 910B2. Combining the $(L-1)$ KV-cache invariant, point-mass Prompt Lookup unification, and $O(1)$-rollback CUDA and mask-bypassing Ascend NPU Graph steppers yields $100.0\%$ strict FP32 parity on both chips, $2.28\times 10^{-4}$ Monte Carlo KL divergence, $3.47\times$--$4.09\times$ small-LM throughput rescues, and cross-platform relative speedups converging within $2\%$--$6\%$ (up to $2.05\times$ / $260.9\,\text{tok/s}$ on H200 and $1.55\times$ / $67.2\,\text{tok/s}$ on Ascend 910B2).
 
 \clearpage
 \bibliography{custom}
@@ -396,32 +386,60 @@ We presented a complete, self-implemented speculative decoding engine, rigorous 
 \section{Individual Contributions and Reproducibility}
 \label{sec:appendix_contrib}
 
-\paragraph{Team Responsibilities.}
-Table~\ref{tab:contributions} summarizes team roles and concrete deliverables completed for NLP2026 Team~04 (\emph{创造性AI}, Track~B: Demonstration). Both members understand and can independently explain the mathematical formulation, KV-cache rollback architecture, and experimental findings.
+\paragraph{Repository \& Team Responsibilities.}
+The complete source code, dual-platform benchmark scripts, JSON results, and web demo are hosted at \url{https://github.com/QunLi123/NKU_SpeculativeDecoding}. Table~\ref{tab:contributions} details individual contributions for NLP2026 Team~04 (\emph{创造性AI}, Track~B: Demonstration); both members can independently explain the mathematical proofs, KV-cache graph steppers, and experimental findings.
 
 \begin{table}[h]
 \centering
 \small
 \setlength{\tabcolsep}{4pt}
-\begin{tabular}{>{\raggedright\arraybackslash}p{2.15cm}>{\raggedright\arraybackslash}p{4.95cm}}
+\begin{tabular}{>{\raggedright\arraybackslash}p{2.05cm}>{\raggedright\arraybackslash}p{5.05cm}}
 \toprule
 \textbf{Member} & \textbf{Completed Contributions} \\
 \midrule
-Zou Bowen\newline (2312251) & Phase~1 ACL project proposal formulation, problem definition, baseline research question design, and experimental methodology planning. \\
+Zou Bowen\newline (2312251) & Phase~1 ACL proposal \& research design; Huawei Ascend 910B2 bring-up, host-dispatch linear profiling ($34.6 + 1.15\Phi$\,ms) \& module-level capture bisection; hand-written \texttt{NpuGraphStepper} (\texttt{npu\_runner.py}, all-width capture); 30-prompt Ascend benchmarks, GEMV/GEMM width \& FP32 parity probes (\texttt{run\_npu.py}), and cross-platform $c$-ratio validation. \\
 \addlinespace[3pt]
-Cui Di\newline (2412439) & Core PyTorch engine (\texttt{kv\_cache}, \texttt{StaticModelStepper} CUDA Graphs, \texttt{SmallModelDrafter}, \texttt{PromptLookupDrafter}, lossless validator), 7-test verification suite, 30-prompt L20X GPU benchmarks \& ablations, FastAPI+SSE interactive web demo, figures, and 8-page ACL final report. \\
+Cui Di\newline (2412439) & Core PyTorch engine (\texttt{kv\_cache}, CUDA Graph \texttt{StaticModelStepper}, \texttt{SmallModelDrafter}, \texttt{PromptLookupDrafter}, lossless validator), 7-test suite, 30-prompt NVIDIA H200 benchmarks \& $K$/$T$/Monte-Carlo KL ablations, FastAPI+SSE streaming web demo, hand-drawn architecture \& result figures, and 8-page ACL report integration. \\
 \bottomrule
 \end{tabular}
 \caption{Summary of member contributions.}
 \label{tab:contributions}
 \end{table}
 
-\paragraph{Reproducibility \& Code Structure.}
-The complete source repository contains unit tests, model download scripts, benchmark harnesses, plotting scripts, and the web demo:
+\paragraph{Reproducibility Commands.}
 \begin{enumerate}[leftmargin=14pt, itemsep=1pt, topsep=2pt]
-    \item \textbf{Unit Tests (CPU/MPS/CUDA):} \texttt{PYTHONPATH=src pytest tests -v} verifies RoPE+GQA dynamic cache cropping, $O(1)$ \texttt{StaticModelStepper} parity, padded-vocab alignment, Prompt Lookup recency/EOS handling, and 12{,}000-trial Monte Carlo KL losslessness in $<4$ seconds.
-    \item \textbf{Full L20X GPU Benchmarks:} \texttt{bash scripts/run\_compiled\_aliyun.sh} reproduces all JSON tables in \texttt{results/} and regenerates vector PDF/PNG figures in \texttt{results/figures/}.
-    \item \textbf{Interactive Web Demo:} \texttt{PYTHONPATH=src python demo/app.py --target <path> --draft <path> --port 7860} launches the live dual-pane SSE streaming interface.
+    \item \textbf{Unit Tests (CPU/MPS/CUDA/NPU):} \texttt{PYTHONPATH=src python -m unittest discover -s tests -v} verifies RoPE+GQA cache cropping, $O(1)$ \texttt{StaticModelStepper} parity, padded-vocab alignment, Prompt Lookup recency/EOS handling, and Monte Carlo KL convergence in $\sim 7$\,s.
+    \item \textbf{NVIDIA H200 Benchmarks \& Plots:} \texttt{bash scripts/run\_compiled\_aliyun.sh} reproduces H200 JSON tables and vector figures in \texttt{results/figures/}.
+    \item \textbf{Huawei Ascend 910B2 NPU Graph Benchmarks:} \texttt{PYTHONPATH=src python experiments/run\_npu.py --graph --attn eager --target <7B> --draft <0.5B> --per-domain 10 --max-new-tokens 128 --configs vanilla,lookup:16:6,small:5} reproduces schema-aligned Ascend JSON results (see \texttt{NPU\_PORT.md}).
+    \item \textbf{Interactive Web Demo:} \texttt{PYTHONPATH=src python demo/app.py --target <path> --draft <path> --port 7860}.
 \end{enumerate}
+
+\section{Ascend 910B2 Capture Diagnosis and Negative Results}
+\label{sec:appendix_npu}
+
+Table~\ref{tab:npu_diagnosis} summarizes the ACL/CANN capture failure chain resolved during \texttt{NpuGraphStepper} development alongside verified negative results on Ascend 910B2, documented to aid reproducibility on non-CUDA accelerators.
+
+\begin{table}[h]
+\centering
+\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{>{\raggedright\arraybackslash}p{2.55cm}>{\raggedright\arraybackslash}p{4.65cm}}
+\toprule
+\textbf{Observation / Trial} & \textbf{Root Cause \& Engineering Resolution} \\
+\midrule
+\texttt{aclrtMemcpy 107030} on \texttt{model.forward} & \texttt{create\_causal\_mask} builds a CPU tensor and copies H2D inside capture; solved by hand-written \texttt{\_step} + pre-allocated 4D static mask refreshed out-of-graph in 3 ops. \\
+\addlinespace[2pt]
+\texttt{CaptureEnd 107025} (\texttt{attn="sdpa"}) & \texttt{npu\_fusion\_attention} spawns an unjoined secondary stream; graph capture requires \texttt{attn="eager"} (extra ops are free inside graph) and current-stream warmup. \\
+\addlinespace[2pt]
+\texttt{TASK\_QUEUE=2} + Graph Capture & Mutually exclusive in \texttt{torch\_npu~2.6} (\texttt{=2} gives $-39\%$ in eager; \texttt{=1} is $6\%$ \emph{slower} than default; NPU Graph wins at $-55\%$). \\
+\addlinespace[2pt]
+Eliminating \texttt{.item()} / \texttt{.tolist()} on 910B2 & Negligible impact: \texttt{.item()} costs $0.025$\,ms and \texttt{synchronize()} $0.020$\,ms ($<0.1$\,ms/round); bottleneck is host op count, not D2H sync. \\
+\addlinespace[2pt]
+Capturing $\{1, K\!+\!1\}$ only / $L_{\max}\!=\!2048$ & Loses $4.7\%$--$7.4\%$ when boundary clipping shrinks $K_{\text{step}}$ back to eager, and $2.1\%$ from oversized attention mask windows ($L_{\max}\!=\!640$ optimal). \\
+\bottomrule
+\end{tabular}
+\caption{Ascend 910B2 CANN~8.3 graph-capture error taxonomy and verified negative results.}
+\label{tab:npu_diagnosis}
+\end{table}
 
 \end{document}

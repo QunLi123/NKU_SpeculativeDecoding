@@ -500,7 +500,7 @@
 \draw[draw=inkDark, line width=0.40pt, line cap=round, opacity=0.55] (4.718,3.232) .. controls (4.704,3.261) and (4.684,3.294) .. (4.668,3.326);
 \draw[draw=inkDark, line width=0.72pt, line cap=round] (4.719,3.228) .. controls (4.734,3.262) and (4.746,3.294) .. (4.760,3.325);
 \draw[draw=inkDark, line width=0.40pt, line cap=round, opacity=0.55] (4.721,3.229) .. controls (4.737,3.261) and (4.750,3.296) .. (4.763,3.326);
-\node[font=\hand\tiny, text=inkMuted] at (2.78, 2.50) {$K$ async $(1,1)$ CUDA Graphs $\rightarrow$ tokens $\hat{x}_{L+1:L+K}$ \& $q_1\dots q_K$};
+\node[font=\hand\tiny, text=inkMuted] at (2.78, 2.50) {$K$ $(1,1)$ CUDA / NPU Graphs $\rightarrow$ tokens $\hat{x}_{L+1:L+K}$ \& $q_1\dots q_K$};
 \draw[draw=grayHach, line width=0.65pt, line cap=round, dash pattern=on 3.2pt off 2.2pt] (0.247,2.203) .. controls (1.933,2.188) and (3.667,2.191) .. (5.342,2.201);
 \fill[fill=white, fill opacity=0.92] (2.529,2.037) -- (3.077,2.036) -- (3.115,2.087) -- (3.116,2.303) -- (3.064,2.361) -- (2.536,2.365) -- (2.485,2.310) -- (2.487,2.088) -- cycle;
 \draw[draw=inkMuted, line width=0.70pt, line cap=round] (2.530,2.042) .. controls (2.708,2.024) and (2.892,2.036) .. (3.064,2.047);
@@ -915,7 +915,7 @@
 \draw[draw=blueStroke, line width=0.82pt, line cap=round] (6.880,2.390) .. controls (6.895,2.375) and (6.914,2.355) .. (6.931,2.341);
 \draw[draw=blueStroke, line width=0.45pt, line cap=round, opacity=0.55] (6.880,2.389) .. controls (6.899,2.374) and (6.913,2.359) .. (6.931,2.340);
 \node[align=center, font=\hand\bfseries\scriptsize, text=blueStroke] at (9.08, 3.08) {Target LLM $p$ (Qwen3-8B / 2.5-7B)};
-\node[align=center, font=\hand\tiny, text=inkDark] at (9.08, 2.66) {Single $(1, K+1)$ CUDA Graph\\[0.5pt]conditioned on cached KV $x_{1:L-1}$};
+\node[align=center, font=\hand\tiny, text=inkDark] at (9.08, 2.66) {Single $(1, K+1)$ CUDA / NPU Graph\\[0.5pt]conditioned on cached KV $x_{1:L-1}$};
 \draw[draw=blueStroke, line width=0.78pt, line cap=round] (6.760,3.850) .. controls (6.755,4.013) and (6.768,4.162) .. (6.760,4.340);
 \draw[draw=blueStroke, line width=0.41pt, line cap=round, opacity=0.52] (6.768,3.841) .. controls (6.758,4.017) and (6.775,4.174) .. (6.754,4.345);
 \draw[draw=blueStroke, line width=0.78pt, line cap=round] (6.761,4.341) .. controls (6.784,4.306) and (6.796,4.273) .. (6.817,4.236);

@@ -8,22 +8,18 @@
 
 ---
 
-## 跨平台：Ascend 910B2（`npu-port` 分支）
+## 跨平台：Huawei Ascend 910B2（`NpuGraphStepper` 图捕获 & 平台调优）
 
-引擎已移植到华为昇腾 910B2（CANN 8.3.RC1 / torch_npu 2.6），并做了平台侧调优。
-不再使用 CUDA Graph，而是通过 `TASK_QUEUE_ENABLE=2`（批量下发）+ `attn_implementation="sdpa"`
-把 host 下发开销压下来——vanilla 与投机**使用同一套设置**，加速比可比。
+引擎已移植到华为昇腾 910B2（64GB HBM2e，CANN 8.3.RC1 / `torch_npu 2.6.0.post1`），与 Vanilla 完全同构对称评测。通过二分定位 `create_causal_mask`（H2D 拷贝 `107030`）与 `sdpa`（跨流 `107025`）两个捕获阻碍点，实现手写静态掩码图捕获执行器 `src/specdec/npu_runner.py`（全宽度 `1..K+1` 捕获 + 窗口收紧 640），将小模型草稿吞吐提升 **4.09×**（从 `0.59×` 亏损逆转为 `1.08×` agg / `1.11×` mean 净加速，FP32 下达 `1.51×`），Prompt Lookup 推至 **`67.20 tok/s`**（单条峰值 `118.4 tok/s`）：
 
-| Qwen2.5-7B + 0.5B，30 条 prompt × 128 token，greedy | agg tok/s | 加速比 | TTFT | target PPL |
-|---|---|---|---|---|
-| vanilla（默认环境，K=5） | 20.61 | 1.00× | 72.3 ms | 1.169 |
-| vanilla（`TASK_QUEUE_ENABLE=2`，+35.7%） | 27.96 | 1.00× | 58.2 ms | 1.169 |
-| Prompt Lookup K=10, n∈[2,6] | **43.57** | **1.56×** | **42.2 ms** | 1.169（30/30 逐 token 一致） |
-| ↳ 同配置但默认环境 K=5 | 30.63 | 1.49× | 56.4 ms | 1.169 |
-| Qwen2.5-0.5B draft K=2 | 25.24 | 0.90× | 106.2 ms | 1.167 |
+| Qwen2.5-7B + 0.5B，30 条 prompt × 128 token，greedy | Vanilla (tok/s) | Prompt Lookup (tok/s) | 0.5B Draft (tok/s) | Lookup 加速 (agg / mean) | 0.5B 加速 (agg / mean) |
+|---|---:|---:|---:|---:|---:|
+| A. Stock Eager（默认环境，`K=5`） | `20.61` | `30.63` | `12.23` | `1.49×` / `1.63×` | `0.59×` / `0.60×` |
+| B. Eager 调优（`TASK_QUEUE_ENABLE=2` + `sdpa`） | `27.96` | `43.57` | `25.24` | `1.56×` / `1.76×` | `0.90×` / `0.91×` |
+| **C. `NpuGraphStepper`（全形状捕获 `1..K+1`）** | **`46.30`** | **`65.50`** | **`50.01`** | **`1.42×` / `1.53×`** | **`1.08×` / `1.11×`** |
+| **D. `NpuGraphStepper` + 窗口 640 + `K=16`（最终版）** | **`47.26`** | **`67.20`** | **`50.01`** | **`1.42×` / `1.55×`** | **`1.08×` / `1.11×`** |
 
-完整数据、公平性契约、调优杠杆量化与受限项见 **[`NPU_PORT.md`](NPU_PORT.md)**；
-复现用 `experiments/run_npu.py`（输出 schema 与 `run_compiled_benchmark.py` 一致，可直接被 `plot_results.py` 消费）。
+> 严格 IEEE-754 `FP32` 下，`NpuGraphStepper` 在两种草稿器上均达成 **`12/12`（`100.0%`）逐 token 一致**（且 `0.5B` 以 `1.51×` 反超 Lookup 的 `1.47×`）。完整数据、公平性契约与错误链见 **[`NPU_PORT.md`](NPU_PORT.md)**。
 
 ---
 
@@ -51,7 +47,7 @@
 
 ---
 
-## 实测核心结果摘要（NVIDIA L20X 140GB, BF16 / FP32）
+## 实测核心结果摘要（NVIDIA H200 141GB HBM3e, BF16 / FP32）
 
 ### 1. 主实验结果（30 条跨领域评测集，`max_new_tokens=192`，`K=5`，对称 `StaticCache` + CUDA Graph）
 
@@ -69,16 +65,17 @@
 - **严格无损性双重验证**：
   1. **Greedy 精确一致性（`results/fp32_greedy_audit.json`）**：在关闭 TF32 近似的严格 IEEE-754 `FP32` 下，小模型草稿与 Prompt Lookup 在全部测试样本上与 Vanilla 基线达到 **`100.0%`（`12/12`）逐 token 完全一致**，证明引擎回滚逻辑零误差（BF16 下的少量长尾差异完全源于 cuBLAS `seq_len=1` GEMV 与 `seq_len=K+1` GEMM 的 1-ULP 浮点非结合性）。
   2. **Sampling 分布无损性（`results/ablation_kl_lossless.json` & `fig4`）**：30,000 次双步联合分布蒙特卡洛采样下，残差重采样的经验 KL 散度以 $O(1/N)$ 收敛至 **`0.000228`**（小模型）和 **`0.000304`**（点质量 Prompt Lookup），而直接从 $p(x)$ 重采样的有偏对照停滞在 **`0.075132`**（误差大 **330 倍**）。
-- **系统瓶颈诊断（`fig5_eager_vs_cudagraph.pdf`）**：在 4 TB/s HBM3e 的 L20X 上，朴素 Eager `DynamicCache` 受限于 28 层草稿模型的 Python 算子调度开销（草稿/目标耗时比 $c \approx 0.69$），吞吐仅 `34.1 tok/s`（`0.76×`）；引入自研 `O(1)` 游标回滚 `StaticCache` + CUDA Graph 后，吞吐跃升 **3.5 倍** 至 `118.6`–`123.5 tok/s`，在强编译基线（`111.2 tok/s`）之上实现正加速（峰值在 `K = 3` 达 `124.7 tok/s`）。
+- **系统瓶颈诊断（`fig5_eager_vs_cudagraph.pdf`）**：在 ~4.8 TB/s HBM3e 的 H200 上，朴素 Eager `DynamicCache` 受限于 28 层草稿模型的 Python 算子调度开销（草稿/目标耗时比 $c \approx 0.69$），吞吐仅 `34.1 tok/s`（`0.76×`）；引入自研 `O(1)` 游标回滚 `StaticCache` + CUDA Graph 后，吞吐跃升 **3.47 倍** 至 `118.6`–`123.5 tok/s`（峰值在 `K = 3` 达 `124.7 tok/s`）。在 1.63 TB/s HBM2e 的昇腾 910B2 上，同样的宿主下发机理（`step_ms ≈ 34.6 + 1.15·Φ`）更为显著，经 `NpuGraphStepper` 图捕获后 `0.5B` 吞吐跃升 **4.09 倍**，双平台相对加速比收敛在 **2%–6%** 以内。
 
 ---
 
 ## 目录结构
 
 ```text
-├── src/specdec/              # 自研投机解码核心引擎包
+├── src/specdec/              # 自研投机解码核心引擎包 (1,659 LOC)
 │   ├── kv_cache.py           # DynamicCache 增量管理与精确回滚
 │   ├── static_runner.py      # O(1) 游标回滚 StaticCache + CUDA Graph 编译执行器
+│   ├── npu_runner.py         # 昇腾 CANN NpuGraphStepper (绕开 create_causal_mask + 全宽度图捕获)
 │   ├── baseline.py           # 对称 KV-Cache 自回归 Vanilla 基线解码器
 │   ├── drafters.py           # SmallModelDrafter & PromptLookupDrafter
 │   ├── speculative.py        # 并行验证与残差分布拒绝重采样引擎

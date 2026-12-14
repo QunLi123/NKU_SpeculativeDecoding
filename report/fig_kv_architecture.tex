@@ -47,8 +47,8 @@
 
 \begin{document}
 \begin{tikzpicture}
-\fill[fill=hlRed, fill opacity=0.45, rounded corners=1.5pt] (0.100,6.264) -- (7.750,6.271) -- (7.720,6.506) -- (0.120,6.503) -- cycle;
-\node[anchor=west, font=\hand\bfseries\scriptsize, text=inkDark] at (0.12, 6.39) {(a) 1-Round GPU Execution Timeline on L20X (4\,TB/s HBM3e)};
+\fill[fill=hlRed, fill opacity=0.45, rounded corners=1.5pt] (0.100,6.264) -- (8.300,6.271) -- (8.270,6.506) -- (0.120,6.503) -- cycle;
+\node[anchor=west, font=\hand\bfseries\scriptsize, text=inkDark] at (0.12, 6.39) {(a) 1-Round Execution Timeline: Host-Dispatch vs.\ Graph Capture};
 \node[anchor=east, align=right, font=\hand\bfseries\tiny, text=redStroke] at (1.76, 5.72) {Naive Eager\\[-1.5pt]\texttt{DynamicCache}};
 \fill[fill=grayWash, fill opacity=0.92] (1.895,5.485) -- (2.418,5.484) -- (2.446,5.497) -- (2.447,5.916) -- (2.422,5.946) -- (1.894,5.945) -- (1.879,5.914) -- (1.883,5.498) -- cycle;
 \draw[draw=inkMuted, line width=0.68pt, line cap=round] (1.898,5.485) .. controls (2.072,5.483) and (2.248,5.496) .. (2.425,5.483);
@@ -367,9 +367,9 @@
 \draw[draw=blueStroke, line width=0.43pt, line cap=round, opacity=0.55] (6.762,5.893) .. controls (6.755,5.771) and (6.750,5.649) .. (6.765,5.527);
 \draw[draw=blueStroke, line width=0.78pt, line cap=round] (6.759,5.530) .. controls (6.777,5.516) and (6.793,5.496) .. (6.810,5.479);
 \draw[draw=blueStroke, line width=0.43pt, line cap=round, opacity=0.55] (6.760,5.530) .. controls (6.778,5.515) and (6.795,5.495) .. (6.810,5.479);
-\node[font=\hand\tiny, text=inkDark] at (7.900, 5.71) {Eager Verify (22.3\,ms)};
-\node[anchor=west, font=\hand\tiny, text=redStroke] at (1.88, 5.23) {700+ Python launches \& 56 \texttt{torch.cat}/tok $\Rightarrow T_{\text{draft}}\!\approx\!15.4$\,ms ($c\!=\!0.69,\; 0.76\times$ slower!)};
-\node[anchor=east, align=right, font=\hand\bfseries\tiny, text=greenStroke] at (1.76, 4.62) {Ours: $O(1)$\\[-1.5pt]\texttt{Static}+Graph};
+\node[font=\hand\tiny, text=inkDark] at (7.900, 5.71) {Eager Verify};
+\node[anchor=west, font=\hand\tiny, text=redStroke] at (1.88, 5.23) {$\sim$700 host launches/step $\Rightarrow$ H200: $0.76\times$; Ascend 910B2: $0.59\times$ ($c\!\approx\!0.80$)};
+\node[anchor=east, align=right, font=\hand\bfseries\tiny, text=greenStroke] at (1.76, 4.62) {Ours: $O(1)$\\[-1.5pt]CUDA/NPU Graph};
 \fill[fill=greenWash, fill opacity=0.92] (1.935,4.377) -- (3.011,4.386) -- (3.064,4.425) -- (3.061,4.808) -- (3.008,4.866) -- (1.923,4.856) -- (1.883,4.813) -- (1.881,4.427) -- cycle;
 \begin{scope}
   \clip (1.930,4.380) -- (3.010,4.380) -- (3.060,4.430) -- (3.060,4.810) -- (3.010,4.860) -- (1.930,4.860) -- (1.880,4.810) -- (1.880,4.430) -- cycle;
@@ -474,9 +474,9 @@
 \draw[draw=greenStroke, line width=0.55pt, line cap=round, opacity=0.55] (4.558,4.620) .. controls (4.601,4.646) and (4.644,4.664) .. (4.687,4.688);
 \draw[draw=greenStroke, line width=1.00pt, line cap=round] (4.563,4.621) .. controls (4.604,4.595) and (4.651,4.583) .. (4.697,4.558);
 \draw[draw=greenStroke, line width=0.55pt, line cap=round, opacity=0.55] (4.559,4.618) .. controls (4.604,4.606) and (4.652,4.575) .. (4.697,4.557);
-\fill[fill=hlGreen, fill opacity=0.55, rounded corners=1.5pt] (5.150,4.732) -- (8.450,4.724) -- (8.420,4.964) -- (5.170,4.934) -- cycle;
-\node[font=\hand\bfseries\tiny, text=greenStroke] at (6.80, 4.84) {$3.47\times$ Faster! ($123.5$\,tok/s)};
-\node[font=\hand\tiny, text=inkMuted] at (6.80, 4.38) {Zero Python dispatch, zero \texttt{cudaMalloc}};
+\fill[fill=hlGreen, fill opacity=0.55, rounded corners=1.5pt] (4.820,4.732) -- (8.780,4.724) -- (8.750,4.964) -- (4.840,4.934) -- cycle;
+\node[font=\hand\bfseries\tiny, text=greenStroke] at (6.80, 4.84) {$3.47\times$ H200 / $4.09\times$ 910B2 Rescue!};
+\node[font=\hand\tiny, text=inkMuted] at (6.80, 4.38) {Bypasses \texttt{create\_causal\_mask}; 3-op static mask};
 \fill[fill=hlBlue, fill opacity=0.45, rounded corners=1.5pt] (0.100,3.675) -- (7.350,3.684) -- (7.320,3.900) -- (0.120,3.896) -- cycle;
 \node[anchor=west, font=\hand\bfseries\scriptsize, text=inkDark] at (0.12, 3.79) {(b) Zero-Copy $O(1)$ Cursor Rewind \& Causal Attention Mask};
 \node[anchor=west, font=\hand\tiny, text=inkMuted] at (0.14, 3.44) {Pre-allocated fixed-address KV tape $[1, H_{kv}, L_{\max}, D_h]$ (permanent \texttt{data\_ptr}):};
